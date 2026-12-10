@@ -3,6 +3,6 @@
  "count": 365,
  "n_words": 37720,
  "model": "gemini-embedding-2",
- "config": "blendo0.4/center",
- "version": 20261210
+ "config": "word0.5+defall/center",
+ "version": 174800361
 }
