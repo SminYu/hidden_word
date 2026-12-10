@@ -1,7 +1,7 @@
 (() => {
   "use strict";
   const $ = (s) => document.querySelector(s);
-  const GAME = "가까운말";
+  const GAME = "히든 워드";
   const TOP = 1000;
 
   let P = null;   // 퍼즐 정보 {n, today, date, s1, s10, s1000}
@@ -11,7 +11,7 @@
   let busy = false;
 
   // ------------------------------------------------------------ 저장
-  const key = (n) => `gk:puzzle:${n}`;
+  const key = (n) => `hw:puzzle:${n}`;
   const loadState = (n) => {
     try { const s = JSON.parse(localStorage.getItem(key(n))); if (s && s.n === n) return s; } catch (_) {}
     return { n, guesses: [], solved: false, gaveUp: false, hints: 0 };
@@ -174,7 +174,7 @@
   }
 
   function renderTable() {
-    const byOrder = localStorage.getItem("gk:order") === "input";
+    const byOrder = localStorage.getItem("hw:order") === "input";
     const list = [...S.guesses].sort(byOrder
       ? (a, b) => b.idx - a.idx
       : (a, b) => (b.correct - a.correct) || (b.score - a.score));
@@ -372,7 +372,7 @@
     const games = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (!k.startsWith("gk:puzzle:")) continue;
+      if (!k.startsWith("hw:puzzle:")) continue;
       try { const s = JSON.parse(localStorage.getItem(k)); if (s.guesses.length) games.push(s); } catch (_) {}
     }
     const won = games.filter((g) => g.solved);
@@ -428,12 +428,12 @@
     dark.onchange = () => {
       const t = dark.checked ? "dark" : "light";
       document.documentElement.dataset.theme = t;
-      localStorage.setItem("gk:theme", t);
+      localStorage.setItem("hw:theme", t);
     };
     const order = $("#opt-order");
-    order.checked = localStorage.getItem("gk:order") === "input";
+    order.checked = localStorage.getItem("hw:order") === "input";
     order.onchange = () => {
-      localStorage.setItem("gk:order", order.checked ? "input" : "score");
+      localStorage.setItem("hw:order", order.checked ? "input" : "score");
       renderTable();
     };
     const go = (n) => { location.href = n === P.today ? location.pathname : `${location.pathname}?n=${n}`; };
@@ -468,8 +468,8 @@
     $("#next").disabled = P.n >= P.today;
     $("#today").hidden = P.n === P.today;
     S = loadState(P.n);
-    if (!localStorage.getItem("gk:seen")) {
-      localStorage.setItem("gk:seen", "1");
+    if (!localStorage.getItem("hw:seen")) {
+      localStorage.setItem("hw:seen", "1");
       $("#dlg-help").showModal();
     }
     render();

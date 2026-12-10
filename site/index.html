@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>가까운말 - 단어 의미 추측 게임</title>
+<title>히든 워드 - 단어 의미 추측 게임</title>
 <meta name="description" content="단어의 뜻이 얼마나 가까운지를 단서로 오늘의 정답 단어를 맞히는 게임">
 <link rel="stylesheet" href="style.css">
 <script>
   // 깜빡임 방지: 저장된 테마를 먼저 적용
   (function () {
-    var t = localStorage.getItem("gk:theme");
+    var t = localStorage.getItem("hw:theme");
     if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches))
       document.documentElement.dataset.theme = "dark";
   })();
@@ -18,7 +18,7 @@
 <body>
 <main class="wrap">
   <header class="top">
-    <h1><span class="logo">가까운말</span><span class="sub">단어 의미 추측 게임</span></h1>
+    <h1><span class="logo">히든 워드</span><span class="sub">단어 의미 추측 게임</span></h1>
     <nav class="icons">
       <button class="icon" data-open="help" aria-label="게임 방법" title="게임 방법">?</button>
       <button class="icon" data-open="stats" aria-label="통계" title="통계">
@@ -31,7 +31,7 @@
   </header>
 
   <section class="intro" id="intro">
-    <p><b id="puzzle-no">…</b>번째 가까운말의 정답 단어를 맞혀 보세요. <span class="date" id="puzzle-date"></span></p>
+    <p><b id="puzzle-no">…</b>번째 히든 워드의 정답 단어를 맞혀 보세요. <span class="date" id="puzzle-date"></span></p>
     <p>정답과 가장 가까운 단어의 유사도는 <b id="s1">…</b>,
       10번째는 <b id="s10">…</b>, 1,000번째는 <b id="s1000">…</b>입니다.</p>
   </section>

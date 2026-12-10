@@ -1,10 +1,9 @@
-# 가까운말
+# 히든 워드
 
 오늘의 비밀 단어를 **뜻이 얼마나 가까운지**만 보고 맞히는 한국어 단어 추측 게임입니다.
 Semantle·꼬맨틀과 같은 방식이지만, Word2Vec/FastText 대신 **Gemini Embedding 2**로 유사도를 계산합니다.
 
-<!-- 배포 후 주소로 바꾸세요 -->
-[이 곳](https://USERNAME.github.io/REPO/)에서 실행할 수 있습니다.
+[이 곳](https://sminyu.github.io/hidden_word/)에서 실행할 수 있습니다.
 
 ## 로컬 실행
 
