@@ -1,0 +1,8 @@
+{
+ "start": "2026-12-10",
+ "count": 365,
+ "n_words": 37720,
+ "model": "gemini-embedding-2",
+ "config": "blendo0.4/center",
+ "version": 20261210
+}

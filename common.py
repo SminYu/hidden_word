@@ -1,0 +1,153 @@
+"""어휘 로딩, 임베딩 입력 텍스트 생성, 평가셋 추출 (공용 모듈)."""
+import collections
+import json
+import re
+from pathlib import Path
+
+import openpyxl
+
+ROOT = Path(__file__).resolve().parent
+XLSX = ROOT / "vocab.xlsx"
+CACHE = ROOT / "cache"
+
+# gemini-embedding-2 대칭(symmetric) 유사도용 접두어 — 공식 문서 'Semantic similarity'
+G2_PREFIX = "task: sentence similarity | query: "
+
+VARIANTS = ("word", "def", "defonly")
+# word    : 표제어만            → 단위 = 표면형(중복 제거, 37,720)
+# def     : 표제어(원어): 뜻풀이 → 단위 = 행(의미, 40,000)
+# defonly : 뜻풀이만(표제어 없음) → 단위 = 행. 글자 모양 누수 0, 순수 의미
+
+
+def load_rows(path=XLSX):
+    wb = openpyxl.load_workbook(path, read_only=True)
+    ws = wb.worksheets[-1]  # '전체(1~5등급)' 시트
+    rows = []
+    for i, r in enumerate(ws.iter_rows(values_only=True)):
+        if i == 0 or not r[1]:
+            continue
+        grade, word, hom, pos, wtype, origin, meaning, field = r[:8]
+        rows.append(dict(
+            id=len(rows), grade=int(str(grade).strip()[0]), word=str(word).strip(),
+            hom=hom, pos=(pos or "").replace(" ", ""), wtype=wtype or "",
+            origin=origin or "", meaning=meaning or "", field=field or "",
+        ))
+    return rows
+
+
+_MARK = re.compile(r"^(\[[^\]]*\]|「[^」]*」)+")
+_HOMNUM = re.compile(r"(?<=[가-힣])\d{2}")
+_INNER = re.compile(r"(\[[^\]]*\]|「[^」]*」)")
+
+
+def first_def(meaning):
+    line = meaning.split("\n")[0].strip()
+    line = _MARK.sub("", line)
+    line = _HOMNUM.sub("", line)          # ‘남편01’ → ‘남편’
+    line = _INNER.sub("", line)           # ‘가라앉다[1]「1」’ → ‘가라앉다’
+    return line.strip()
+
+
+def build_units(rows, variant):
+    """임베딩 단위 목록과 단위→표면형 매핑을 만든다.
+
+    returns: surfaces(list[str]), units(list[dict(text, surface_idx, row_id)])
+    """
+    surfaces = list(dict.fromkeys(r["word"] for r in rows))
+    s_idx = {w: i for i, w in enumerate(surfaces)}
+    units = []
+    if variant == "word":
+        for w in surfaces:
+            units.append(dict(text=w, surface_idx=s_idx[w], row_id=None))
+    else:
+        for r in rows:
+            d = first_def(r["meaning"])
+            if variant == "def":
+                head = r["word"]
+                if r["origin"] and r["origin"] != head:
+                    head = f"{head}({r['origin']})"
+                text = f"{head}: {d}"
+            elif variant == "defonly":
+                text = d
+            else:
+                raise ValueError(variant)
+            units.append(dict(text=text, surface_idx=s_idx[r["word"]], row_id=r["id"]))
+    return surfaces, units
+
+
+def model_text(model, text):
+    return G2_PREFIX + text if model.startswith("gemini-embedding-2") else text
+
+
+# ---------------------------------------------------------------- 평가셋
+
+_REF = re.compile(
+    r"‘([가-힣]+)(?:\d{2})?(?:\[[^\]]*\])?(?:「[^」]*」)?’\s*(?:을|를|과|와|의|이|가)?\s*"
+    r"(달리 이르는 말|준말|본말|높임말|낮춤말|같은 말|센말|여린말|큰말|작은말|사동사|피동사)?"
+)
+SYN_KINDS = {"달리 이르는 말", "준말", "본말", "높임말", "낮춤말", "같은 말", "센말", "여린말", "큰말", "작은말"}
+
+
+def ref_pairs(rows):
+    """뜻풀이 상호참조에서 (row_id, 상대 표면형, 종류) 추출.
+    syn: 동의어 성격(준말·높임말 등)  rel: 그 밖의 참조(‘가위바위보’→‘가위’ 등)
+    사동사/피동사는 형태적 관계라 제외."""
+    words = {r["word"] for r in rows}
+    syn, rel = set(), set()
+    for r in rows:
+        for m in _REF.finditer(r["meaning"]):
+            w2, kind = m.group(1), m.group(2)
+            if w2 == r["word"] or w2 not in words or kind in ("사동사", "피동사"):
+                continue
+            (syn if kind in SYN_KINDS else rel).add((r["id"], w2))
+    return sorted(syn), sorted(rel)
+
+
+def field_labels(rows, min_count=50):
+    """행 단위 전문 분야 꼬리표(분야가 하나뿐인 행만). 50개 미만 분야는 제외."""
+    lab = {}
+    for r in rows:
+        fs = {x for x in r["field"].split("/") if x.startswith("전문어")}
+        if len(fs) == 1:
+            lab[r["id"]] = fs.pop()
+    cnt = collections.Counter(lab.values())
+    return {k: v for k, v in lab.items() if cnt[v] >= min_count}
+
+
+DERIV_SUFFIX = ("하다", "되다", "시키다", "당하다", "스럽다", "롭다", "히", "적")
+
+
+def families(surfaces):
+    """어근 ↔ 파생형 묶음. 정답의 파생형은 순위에서 제외/특수 처리한다."""
+    sset = set(surfaces)
+    fam = collections.defaultdict(set)
+    for w in surfaces:
+        for suf in DERIV_SUFFIX:
+            if w.endswith(suf) and len(w) > len(suf) and w[: -len(suf)] in sset:
+                base = w[: -len(suf)]
+                fam[base].add(w)
+                fam[w].add(base)
+    # 같은 어근의 파생형끼리도 묶기 (가공하다 ↔ 가공되다)
+    for base in list(fam):
+        for a in list(fam[base]):
+            fam[a] |= fam[base] - {a}
+            fam[a].add(base)
+            fam[a].discard(a)
+    return fam
+
+
+def target_pool(rows, max_grade=3):
+    """정답 후보: 1~3등급, 일반어, 명사, 2음절 이상, 파생형 아님."""
+    surfaces = list(dict.fromkeys(r["word"] for r in rows))
+    fam = families(surfaces)
+    out = []
+    for r in rows:
+        if (r["grade"] <= max_grade and r["pos"] == "명사" and r["field"].startswith("일반어")
+                and len(r["word"]) >= 2 and not any(r["word"].endswith(s) for s in DERIV_SUFFIX[:6])):
+            out.append(r["id"])
+    return out
+
+
+def save_json(obj, path):
+    Path(path).parent.mkdir(parents=True, exist_ok=True)
+    Path(path).write_text(json.dumps(obj, ensure_ascii=False), encoding="utf-8")

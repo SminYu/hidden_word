@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가까운말 - 단어 의미 추측 게임</title>
+<meta name="description" content="단어의 뜻이 얼마나 가까운지를 단서로 오늘의 정답 단어를 맞히는 게임">
+<link rel="stylesheet" href="style.css">
+<script>
+  // 깜빡임 방지: 저장된 테마를 먼저 적용
+  (function () {
+    var t = localStorage.getItem("gk:theme");
+    if (t === "dark" || (!t && matchMedia("(prefers-color-scheme: dark)").matches))
+      document.documentElement.dataset.theme = "dark";
+  })();
+</script>
+</head>
+<body>
+<main class="wrap">
+  <header class="top">
+    <h1><span class="logo">가까운말</span><span class="sub">단어 의미 추측 게임</span></h1>
+    <nav class="icons">
+      <button class="icon" data-open="help" aria-label="게임 방법" title="게임 방법">?</button>
+      <button class="icon" data-open="stats" aria-label="통계" title="통계">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button class="icon" data-open="settings" aria-label="설정" title="설정">
+        <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+      </button>
+    </nav>
+  </header>
+
+  <section class="intro" id="intro">
+    <p><b id="puzzle-no">…</b>번째 가까운말의 정답 단어를 맞혀 보세요. <span class="date" id="puzzle-date"></span></p>
+    <p>정답과 가장 가까운 단어의 유사도는 <b id="s1">…</b>,
+      10번째는 <b id="s10">…</b>, 1,000번째는 <b id="s1000">…</b>입니다.</p>
+  </section>
+
+  <section class="play">
+    <div class="guess-row">
+      <input id="guess" type="text" placeholder="추측할 단어를 입력하세요" autocomplete="off"
+             autocapitalize="off" spellcheck="false" enterkeyhint="send" maxlength="20" aria-label="추측할 단어">
+      <button id="submit" class="primary">추측하기</button>
+    </div>
+    <p id="message" class="message" role="status" aria-live="polite"></p>
+    <div class="actions">
+      <button id="hint-btn">힌트</button>
+      <button id="giveup-btn">포기하기</button>
+    </div>
+  </section>
+
+  <section id="result" class="result" hidden></section>
+
+  <section class="board">
+    <table id="guesses" aria-label="추측한 단어">
+      <thead>
+        <tr><th class="c-no">#</th><th><span class="wide">추측한 </span>단어</th><th class="c-score">유사도</th><th class="c-rank">유사도 순위</th></tr>
+      </thead>
+      <tbody id="latest"></tbody>
+      <tbody id="list"></tbody>
+    </table>
+    <p id="empty" class="empty">아직 추측한 단어가 없습니다. 아무 단어나 넣어 보세요.</p>
+  </section>
+
+  <section class="archive">
+    <button id="prev" aria-label="이전 문제">‹ 이전</button>
+    <span id="archive-label"></span>
+    <button id="next" aria-label="다음 문제">다음 ›</button>
+    <button id="today" class="link">오늘 문제로</button>
+  </section>
+
+  <details class="faq" open>
+    <summary>게임 방법</summary>
+    <div class="faq-body">
+      <p>오늘의 비밀 단어를 맞히는 게임입니다. 단어를 하나씩 입력하면 정답과 <b>뜻이 얼마나 가까운지</b>를 유사도로 알려 줍니다. 철자가 아니라 의미가 단서입니다.</p>
+      <p>정답과 가까운 1,000개 단어 안에 들면 순위가 표시됩니다. 막대가 붉을수록 정답에 가깝습니다. 횟수 제한은 없습니다.</p>
+      <p>입력할 수 있는 단어는 국립국어원 <b>국어 기초 어휘 4만 개</b>(37,720개 표제어)입니다. 활용형(먹었다)이나 조사가 붙은 말(사과를)은 기본형(먹다, 사과)으로 입력하세요.</p>
+    </div>
+  </details>
+  <details class="faq">
+    <summary>유사도는 어떻게 계산하나요?</summary>
+    <div class="faq-body">
+      <p>Google <b>Gemini Embedding 2</b>로 모든 단어와 사전 뜻풀이를 벡터로 바꾼 뒤, 두 벡터의 코사인 유사도에 100을 곱한 값입니다. 단어 자체(40%)와 뜻풀이(60%)를 함께 쓰기 때문에 철자가 비슷한 단어보다 <b>뜻이 비슷한 단어</b>가 더 가깝게 나옵니다.</p>
+      <p>뜻이 여러 개인 단어(예: 사과 — 謝過/과일)는 정답에 가장 가까운 뜻의 점수가 쓰입니다.</p>
+    </div>
+  </details>
+  <footer class="foot">매일 자정(한국 시간)에 새 문제가 열립니다.</footer>
+</main>
+
+<dialog id="dlg-help" class="dlg">
+  <h2>게임 방법</h2>
+  <ul>
+    <li>단어를 입력하면 정답과의 <b>유사도</b>(최대 100)가 나옵니다.</li>
+    <li>정답과 가까운 1,000개 안에 들면 <b>순위</b>와 막대가 함께 표시됩니다.</li>
+    <li>위쪽 안내의 1위·10위·1,000위 유사도를 기준 삼아 얼마나 가까운지 가늠하세요.</li>
+    <li><b>힌트</b>는 지금까지 가장 가까운 단어보다 더 가까운 단어를 하나 알려 줍니다.</li>
+    <li>정답의 파생어(예: 정답이 ‘가공’일 때 ‘가공하다’)를 넣으면 🔥 표시가 나옵니다.</li>
+  </ul>
+  <form method="dialog"><button class="primary">닫기</button></form>
+</dialog>
+
+<dialog id="dlg-stats" class="dlg">
+  <h2>통계</h2>
+  <div class="stats" id="stats-body"></div>
+  <form method="dialog"><button class="primary">닫기</button></form>
+</dialog>
+
+<dialog id="dlg-settings" class="dlg">
+  <h2>설정</h2>
+  <label class="opt"><input type="checkbox" id="opt-dark"> 다크 모드</label>
+  <label class="opt"><input type="checkbox" id="opt-order"> 입력한 순서로 정렬</label>
+  <form method="dialog"><button class="primary">닫기</button></form>
+</dialog>
+
+<dialog id="dlg-top" class="dlg dlg-wide">
+  <h2 id="top-title">가까운 단어</h2>
+  <ol class="top-list" id="top-list"></ol>
+  <form method="dialog"><button class="primary">닫기</button></form>
+</dialog>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js"></script>
+</body>
+</html>

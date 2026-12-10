@@ -1,0 +1,161 @@
+"""날짜별 퍼즐 생성기 (blendo0.4/center).
+
+  python build_puzzles.py --count 365 --start 2026-12-10
+
+벡터 구성 (postprocess.py 평가에서 고른 조합):
+  W = center(word 임베딩)       — 표면형 단위
+  O = center(defonly 임베딩)    — 의미(행) 단위
+  U[행] = normalize(α·W[표면형(행)] + (1-α)·O[행]),  α = 0.4
+  입력 단어 점수 = 그 표면형이 가진 의미들 중 최댓값
+
+출력 (site/data/ — GitHub Pages로 그대로 배포):
+  words.json      입력 가능한 표면형 37,720개 (점수 배열의 순서)
+  config.json     1번 퍼즐 날짜(KST)·퍼즐 수
+  p/NNNN.bin      퍼즐 하나: 메타(정답·뜻풀이·파생형) + int16 점수(cos×100×100) × 단어 수,
+                  XOR 난독화. 정답 = 10000, 파생형 = -32768. 순위는 브라우저가 계산한다.
+"""
+import argparse
+import datetime as dt
+import json
+import random
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from common import CACHE, ROOT, build_units, families, load_rows, target_pool
+
+MODEL = "gemini-embedding-2"
+ANSWER = 10000      # 정답 표시값 (cos×100×100 의 최댓값)
+FAMILY = -32768     # 정답의 파생형 표시값 (실제 점수는 meta.fam)
+MAGIC = b"GKP1"
+
+
+def keystream(n, length):
+    """xorshift32 키스트림 — web/app.js 의 unmask()와 반드시 같아야 한다."""
+    x = ((n * 0x9E3779B1) ^ 0x5EED1234) & 0xFFFFFFFF or 1
+    out = bytearray(length + 3)
+    for i in range(0, length, 4):
+        x ^= (x << 13) & 0xFFFFFFFF
+        x ^= x >> 17
+        x ^= (x << 5) & 0xFFFFFFFF
+        out[i:i + 4] = x.to_bytes(4, "little")
+    return np.frombuffer(bytes(out[:length]), dtype=np.uint8)
+
+
+def encode(n, meta, score):
+    """[MAGIC][uint32 메타 길이][메타 JSON][int16 점수 × 단어 수] 를 키스트림으로 XOR.
+    정답이 파일에 평문으로 보이지 않게 하는 난독화일 뿐, 암호화가 아니다."""
+    mj = json.dumps(meta, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    if len(mj) % 2:
+        mj += b" "
+    raw = MAGIC + len(mj).to_bytes(4, "little") + mj + score.astype("<i2").tobytes()
+    return (np.frombuffer(raw, dtype=np.uint8) ^ keystream(n, len(raw))).tobytes()
+
+
+def l2n(X):
+    return X / np.maximum(np.linalg.norm(X, axis=1, keepdims=True), 1e-12)
+
+
+def center(X):
+    X = l2n(X.astype(np.float32))
+    return l2n(X - X.mean(0))
+
+
+def build_space(rows, surfaces, alpha):
+    s_idx = {w: i for i, w in enumerate(surfaces)}
+    W = center(np.load(CACHE / MODEL / "word.npy"))
+    O = center(np.load(CACHE / MODEL / "defonly.npy"))
+    us = np.array([s_idx[r["word"]] for r in rows])
+    U = l2n(alpha * W[us] + (1 - alpha) * O)
+    order = np.argsort(us, kind="stable")
+    sorted_s = us[order]
+    starts = np.flatnonzero(np.r_[True, sorted_s[1:] != sorted_s[:-1]])
+    assert len(starts) == len(surfaces)
+    return U, order, starts
+
+
+def surface_cos(U, order, starts, rids):
+    S = U[rids] @ U.T
+    return np.maximum.reduceat(S[:, order], starts, axis=1)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--count", type=int, default=365)
+    ap.add_argument("--start", default=dt.date.today().isoformat(), help="1번 퍼즐 날짜 (KST)")
+    ap.add_argument("--alpha", type=float, default=0.4)
+    ap.add_argument("--seed", type=int, default=20261210)
+    ap.add_argument("--min-s10-pct", type=float, default=10,
+                    help="10위 유사도가 하위 이 퍼센트인 정답(이웃이 빈약한 단어)은 제외")
+    ap.add_argument("--out", default=str(ROOT / "site" / "data"))
+    a = ap.parse_args()
+
+    rows = load_rows()
+    surfaces, _ = build_units(rows, "word")
+    s_idx = {w: i for i, w in enumerate(surfaces)}
+    fam = families(surfaces)
+    U, order, starts = build_space(rows, surfaces, a.alpha)
+
+    # 정답 후보: 표면형당 하나 (등급이 가장 낮은 = 가장 기본적인 의미)
+    best = {}
+    for rid in target_pool(rows):
+        w = rows[rid]["word"]
+        if w not in best or rows[rid]["grade"] < rows[best[w]]["grade"]:
+            best[w] = rid
+    cands = sorted(best.values())
+
+    # 품질 필터: 이웃이 빈약한 정답 제외
+    s10 = np.empty(len(cands), dtype=np.float32)
+    for i in range(0, len(cands), 512):
+        ids = cands[i:i + 512]
+        C = surface_cos(U, order, starts, ids)
+        for j, rid in enumerate(ids):
+            C[j, s_idx[rows[rid]["word"]]] = -9
+            for f in fam.get(rows[rid]["word"], ()):
+                C[j, s_idx[f]] = -9
+        s10[i:i + len(ids)] = -np.partition(-C, 9, axis=1)[:, 9]
+    cut = np.percentile(s10, a.min_s10_pct)
+    cands = [rid for rid, v in zip(cands, s10) if v >= cut]
+    print(f"정답 후보 {len(best)} → 품질 필터 후 {len(cands)} (10위 유사도 ≥ {cut:.3f})", file=sys.stderr)
+    if a.count > len(cands):
+        sys.exit(f"--count {a.count} > 후보 {len(cands)}")
+
+    rnd = random.Random(a.seed)
+    rnd.shuffle(cands)
+    chosen = cands[: a.count]
+
+    out = Path(a.out)
+    pdir = out / "p"
+    pdir.mkdir(parents=True, exist_ok=True)
+    for old in pdir.glob("*.bin"):
+        old.unlink()
+    (out / "words.json").write_text(json.dumps(surfaces, ensure_ascii=False, separators=(",", ":")),
+                                    encoding="utf-8")
+    (out / "config.json").write_text(json.dumps(dict(
+        start=a.start, count=a.count, n_words=len(surfaces), model=MODEL,
+        config=f"blendo{a.alpha}/center", version=a.seed), ensure_ascii=False, indent=1), encoding="utf-8")
+
+    for n0 in range(0, len(chosen), 256):
+        ids = chosen[n0:n0 + 256]
+        C = surface_cos(U, order, starts, ids)
+        for j, rid in enumerate(ids):
+            n = n0 + j + 1
+            r = rows[rid]
+            t = s_idx[r["word"]]
+            fam_idx = [s_idx[f] for f in fam.get(r["word"], ())]
+            score = np.round(C[j] * 10000).astype(np.int16)
+            meta = dict(n=n, word=r["word"], origin=r["origin"], pos=r["pos"], wtype=r["wtype"],
+                        grade=r["grade"], meaning=r["meaning"],
+                        fam=[[int(i), int(score[i])] for i in fam_idx])
+            score[t] = ANSWER
+            score[fam_idx] = FAMILY
+            (pdir / f"{n:04d}.bin").write_bytes(encode(n, meta, score))
+        print(f"  {min(n0 + 256, len(chosen))}/{len(chosen)}", file=sys.stderr)
+
+    size = sum(p.stat().st_size for p in pdir.glob("*.bin")) / 1e6
+    print(f"완료: {out} (퍼즐 {a.count}개, {size:.1f}MB)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()

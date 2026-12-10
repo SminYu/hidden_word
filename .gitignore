@@ -1,0 +1,7 @@
+# 임베딩 원본 (약 1~2GB) — make_embeddings.py 로 다시 만들 수 있음
+cache/
+# 후처리 평가 결과
+report/
+__pycache__/
+*.pyc
+.env
