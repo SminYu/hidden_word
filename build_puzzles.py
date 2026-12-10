@@ -7,6 +7,9 @@
   D = center(defall 임베딩)     — 의미(행) 단위, 그 행의 모든 뜻풀이를 이어 붙인 텍스트
   U[행] = normalize(α·W[표면형(행)] + (1-α)·D[행]),  α = 0.5
   입력 단어 점수 = 그 표면형이 가진 의미들 중 최댓값
+  정답 쪽만: A[행] = normalize(0.4·W + 0.4·D + 0.2·E),  E = center(example 임베딩)
+             E 는 그 단어의 한국어기초사전 용례(정답 단어를 ○로 가림, vocab_examples.tsv)
+             용례가 없는 정답은 0.4·W + 0.4·D.  점수 = 추측어 표면형의 뜻들 중 max(A·U)
 
 정답 선택:
   품사 비율 명사 70 · 동사 15 · 형용사 10 · 부사 5 (%) — 20일 묶음마다 14·3·2·1개를 섞어 배치
@@ -141,7 +144,7 @@ def main():
     ap.add_argument("--alpha", type=float, default=0.5, help="단어 임베딩 가중치 (나머지는 뜻풀이)")
     ap.add_argument("--defs", default="defall", choices=["defall", "defonly"],
                     help="뜻풀이 임베딩: defall=모든 뜻, defonly=첫 번째 뜻만")
-    ap.add_argument("--answer-weights", default="0.5,0.5,0",
+    ap.add_argument("--answer-weights", default="0.4,0.4,0.2",
                     help="정답 쪽 벡터 가중치 단어,뜻풀이,예문 (추측어 쪽은 --alpha 그대로). 예문 0이면 끔")
     ap.add_argument("--seed", type=int, default=68140520, help="정답 순서 셔플 시드 (= config.json version)")
     ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
@@ -155,7 +158,7 @@ def main():
                     help="합성어 제외: 두 기초 어휘로 분해되고 단어와 두 부분의 유사도가 모두 이 값 이상이면 "
                          "정답에서 제외 (국어사전=국어+사전, 공놀이하다=공+놀이). 0 이하면 끄기")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
-    ap.add_argument("--inf-seed", type=int, default=980817768, help="무한 모드 셔플 시드 (= config.json inf.version)")
+    ap.add_argument("--inf-seed", type=int, default=314189437, help="무한 모드 셔플 시드 (= config.json inf.version)")
     ap.add_argument("--keep-first", type=int, default=0,
                     help="이미 공개된 앞쪽 매일 문제 K개의 정답은 유지하고 나머지만 새로 뽑는다 (version 유지)")
     ap.add_argument("--inf-count", type=int, default=1000,

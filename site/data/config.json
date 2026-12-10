@@ -3,11 +3,11 @@
  "count": 365,
  "n_words": 51380,
  "model": "gemini-embedding-2",
- "config": "word0.5+defall/center",
+ "config": "word0.5+defall/center answer=0.4,0.4,0.2",
  "mix": "명사:70,동사:15,형용사:10,부사:5",
  "version": 68140520,
  "inf": {
   "count": 1000,
-  "version": 980817768
+  "version": 314189437
  }
 }

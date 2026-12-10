@@ -8,6 +8,8 @@
   - 후보: common.target_pool 1~4등급 · 명사/동사/형용사/부사, 표기·품사당 등급이 가장 낮은 행
   - krdict 항목 연결: 같은 표제어·품사 → 원어가 겹치는 것 → 뜻풀이 글자 2-gram 이 가장 비슷한 것
   - 텍스트: 뜻마다 <문장> 2개 + <구> 3개까지, 뜻을 번갈아 담아 420자 이내
+  - 예문 속 정답 단어는 ○로 가린다 (명사·부사는 표기 그대로, 동사·형용사는 어간+활용 어미까지:
+    '맛있게 먹었다' → '맛있게 ○'). 가리지 않으면 글자가 같은 단어가 위로 올라온다
   - 용례가 없는 후보는 빠진다 (그 정답은 단어·뜻풀이만으로 벡터를 만든다)
 """
 import collections
@@ -62,6 +64,13 @@ def ex_text(examples, max_sent=2, max_phr=3, cap=420):
     return " ".join(out)
 
 
+def mask(text, word, pos):
+    if pos in ("명사", "부사"):
+        return text.replace(word, "○")
+    stem = word[:-1]
+    return re.sub(re.escape(stem) + r"[가-힣]*", "○", text) if stem else text
+
+
 def main(paths):
     sys.path.insert(0, str(ROOT))
     from common import load_rows, target_pool
@@ -104,7 +113,7 @@ def main(paths):
         wr.writerow(["row_id", "word", "example"])
         for rid in sorted(cand.values()):
             e = match(rows[rid])
-            t = ex_text(e["ex"]) if e else ""
+            t = mask(ex_text(e["ex"]), rows[rid]["word"], rows[rid]["pos"]) if e else ""
             if not t:
                 miss += 1
                 continue
