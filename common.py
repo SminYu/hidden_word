@@ -154,15 +154,51 @@ def families(surfaces):
     return fam
 
 
-def target_pool(rows, max_grade=3):
-    """정답 후보: 1~3등급, 일반어, 명사, 2음절 이상, 파생형 아님."""
-    surfaces = list(dict.fromkeys(r["word"] for r in rows))
-    fam = families(surfaces)
+_REF_ONLY = re.compile(r"^‘[^’]+’(?:의|와|과|을|를)? ?(?:준말|본말|같은 말|센말|여린말|큰말|작은말|잘못|높임말|낮춤말)")
+_ONOMATO = re.compile(r"(소리|모양)(을 나타내는 말)?\.?$|소리\. 또는 그 모양")
+
+
+def ref_only(meaning):
+    """뜻풀이가 전부 ‘다른 말’의 준말·본말·같은 말 같은 참조뿐인가 (요즘 → ‘요즈음’의 준말)."""
+    return all(_REF_ONLY.match(_clean(line)) for line in meaning.split("\n") if _clean(line))
+
+
+def onomatopoeia(word, meaning):
+    """의성어·의태어 부사 (철썩, 반짝반짝, 떼굴떼굴). 이웃이 글자 모양 비슷한 흉내말로 채워진다."""
+    h = len(word) // 2
+    return bool(_ONOMATO.search(first_def(meaning))) or (len(word) % 2 == 0 and word[:h] == word[h:])
+
+
+def target_pool(rows, max_grade=3, pos="명사"):
+    """정답 후보 행 id: 1~3등급, 일반어, 해당 품사, 2글자 이상, 뜻풀이가 참조(준말 등)뿐이 아님.
+
+    명사: 파생형(~하다/되다/시키다/당하다/스럽다/롭다로 끝남) 제외.
+    동사·형용사: ~하다 형태는 허용(어근 명사는 🔥 파생형으로 처리됨).
+                 어근 명사가 어휘에 있는 ~되다/시키다/당하다(공부되다 등 피동·사동)는 제외.
+    동사·형용사·부사: 다른 품사로도 쓰이는 표면형(요리=부사/명사, 멀다=형용사/동사) 제외.
+    부사: 의성어·의태어 제외.
+    """
+    surfaces = set(r["word"] for r in rows)
+    pos_of = collections.defaultdict(set)
+    for r in rows:
+        pos_of[r["word"]].add(r["pos"])
     out = []
     for r in rows:
-        if (r["grade"] <= max_grade and r["pos"] == "명사" and r["field"].startswith("일반어")
-                and len(r["word"]) >= 2 and not any(r["word"].endswith(s) for s in DERIV_SUFFIX[:6])):
-            out.append(r["id"])
+        w = r["word"]
+        if not (r["grade"] <= max_grade and r["pos"] == pos and r["field"].startswith("일반어")
+                and len(w) >= 2) or ref_only(r["meaning"]):
+            continue
+        if pos == "명사":
+            if w.endswith(DERIV_SUFFIX[:6]):
+                continue
+        elif len(pos_of[w]) > 1:
+            continue
+        if pos in ("동사", "형용사") and any(
+                w.endswith(x) and w[: -len(x)] in surfaces for x in ("되다", "시키다", "당하다")):
+            continue
+        if pos == "부사" and onomatopoeia(w, r["meaning"]):
+            continue
+        out.append(r["id"])
     return out
 
 

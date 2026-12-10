@@ -8,6 +8,11 @@
   U[행] = normalize(α·W[표면형(행)] + (1-α)·D[행]),  α = 0.5
   입력 단어 점수 = 그 표면형이 가진 의미들 중 최댓값
 
+정답 선택:
+  품사 비율 명사 70 · 동사 15 · 형용사 10 · 부사 5 (%) — 20일 묶음마다 14·3·2·1개를 섞어 배치
+  후보 = 1~3등급 · 일반어 · 2글자 이상 (common.target_pool), 10위 유사도 하위 10%(명사 기준선) 제외
+  같은 어근 묶음(공부 ↔ 공부하다)은 1년 안에 한 번만 정답으로 나온다
+
 출력 (site/data/ — GitHub Pages로 그대로 배포):
   words.json      입력 가능한 표면형 37,720개 (점수 배열의 순서)
   config.json     1번 퍼즐 날짜(KST)·퍼즐 수
@@ -15,6 +20,7 @@
                   XOR 난독화. 정답 = 10000, 파생형 = -32768. 순위는 브라우저가 계산한다.
 """
 import argparse
+import math
 import datetime as dt
 import json
 import random
@@ -87,9 +93,11 @@ def main():
     ap.add_argument("--alpha", type=float, default=0.5, help="단어 임베딩 가중치 (나머지는 뜻풀이)")
     ap.add_argument("--defs", default="defall", choices=["defall", "defonly"],
                     help="뜻풀이 임베딩: defall=모든 뜻, defonly=첫 번째 뜻만")
-    ap.add_argument("--seed", type=int, default=174800361, help="정답 순서 셔플 시드 (= config.json version)")
+    ap.add_argument("--seed", type=int, default=68140520, help="정답 순서 셔플 시드 (= config.json version)")
+    ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
+                    help="품사 비율(%). 이 비율의 최소 묶음(기본 20일) 안에서 순서를 섞는다")
     ap.add_argument("--min-s10-pct", type=float, default=10,
-                    help="10위 유사도가 하위 이 퍼센트인 정답(이웃이 빈약한 단어)은 제외")
+                    help="10위 유사도가 명사 후보 하위 이 퍼센트보다 낮은 정답(이웃이 빈약한 단어)은 제외")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
     a = ap.parse_args()
 
@@ -98,34 +106,64 @@ def main():
     s_idx = {w: i for i, w in enumerate(surfaces)}
     fam = families(surfaces)
     U, order, starts = build_space(rows, surfaces, a.alpha, a.defs)
+    mix = {k: int(v) for k, v in (x.split(":") for x in a.mix.split(","))}
 
-    # 정답 후보: 표면형당 하나 (등급이 가장 낮은 = 가장 기본적인 의미)
-    best = {}
-    for rid in target_pool(rows):
-        w = rows[rid]["word"]
-        if w not in best or rows[rid]["grade"] < rows[best[w]]["grade"]:
-            best[w] = rid
-    cands = sorted(best.values())
+    def s10_of(cands):
+        out = np.empty(len(cands), dtype=np.float32)
+        for i in range(0, len(cands), 512):
+            ids = cands[i:i + 512]
+            C = surface_cos(U, order, starts, ids)
+            for j, rid in enumerate(ids):
+                C[j, s_idx[rows[rid]["word"]]] = -9
+                for f in fam.get(rows[rid]["word"], ()):
+                    C[j, s_idx[f]] = -9
+            out[i:i + len(ids)] = -np.partition(-C, 9, axis=1)[:, 9]
+        return out
 
-    # 품질 필터: 이웃이 빈약한 정답 제외
-    s10 = np.empty(len(cands), dtype=np.float32)
-    for i in range(0, len(cands), 512):
-        ids = cands[i:i + 512]
-        C = surface_cos(U, order, starts, ids)
-        for j, rid in enumerate(ids):
-            C[j, s_idx[rows[rid]["word"]]] = -9
-            for f in fam.get(rows[rid]["word"], ()):
-                C[j, s_idx[f]] = -9
-        s10[i:i + len(ids)] = -np.partition(-C, 9, axis=1)[:, 9]
-    cut = np.percentile(s10, a.min_s10_pct)
-    cands = [rid for rid, v in zip(cands, s10) if v >= cut]
-    print(f"정답 후보 {len(best)} → 품질 필터 후 {len(cands)} (10위 유사도 ≥ {cut:.3f})", file=sys.stderr)
-    if a.count > len(cands):
-        sys.exit(f"--count {a.count} > 후보 {len(cands)}")
-
+    # 품사별 정답 후보: 표면형당 하나 (등급이 가장 낮은 = 가장 기본적인 의미)
+    pools, s10s = {}, {}
+    for pos in mix:
+        best = {}
+        for rid in target_pool(rows, pos=pos):
+            w = rows[rid]["word"]
+            if w not in best or rows[rid]["grade"] < rows[best[w]]["grade"]:
+                best[w] = rid
+        pools[pos] = sorted(best.values())
+        s10s[pos] = s10_of(pools[pos])
+    # 품질 필터: 기준선은 명사 후보의 하위 백분위 (모든 품사에 같은 기준)
+    cut = np.percentile(s10s["명사"], a.min_s10_pct)
     rnd = random.Random(a.seed)
-    rnd.shuffle(cands)
-    chosen = cands[: a.count]
+    for pos in mix:
+        before = len(pools[pos])
+        pools[pos] = [rid for rid, v in zip(pools[pos], s10s[pos]) if v >= cut]
+        rnd.shuffle(pools[pos])
+        print(f"{pos}: 후보 {before} → 품질 필터 후 {len(pools[pos])} (10위 유사도 ≥ {cut:.3f})", file=sys.stderr)
+
+    # 날짜별 품사: 비율의 최소 묶음(70/15/10/5 → 20일: 14/3/2/1)마다 순서를 섞는다.
+    # 묶음 단위로 고정되므로 --count 를 늘려도 앞쪽 문제는 바뀌지 않는다.
+    g = math.gcd(*mix.values())
+    block = [pos for pos, v in mix.items() for _ in range(v // g)]
+    slots = []
+    while len(slots) < a.count:
+        b = block[:]
+        rnd.shuffle(b)
+        slots += b
+    slots = slots[: a.count]
+
+    # 품사별로 섞인 후보를 차례로 꺼내되, 이미 나온 정답과 같은 단어·같은 어근 묶음이면 건너뛴다
+    used, chosen, ptr = set(), [], dict.fromkeys(mix, 0)
+    for pos in slots:
+        while True:
+            if ptr[pos] >= len(pools[pos]):
+                sys.exit(f"{pos} 후보 부족 (--count 줄이기)")
+            rid = pools[pos][ptr[pos]]
+            ptr[pos] += 1
+            w = rows[rid]["word"]
+            if w not in used:
+                break
+        chosen.append(rid)
+        used |= {w} | fam.get(w, set())
+    print("품사 분포:", {pos: slots.count(pos) for pos in mix}, file=sys.stderr)
 
     out = Path(a.out)
     pdir = out / "p"
@@ -136,7 +174,7 @@ def main():
                                     encoding="utf-8")
     (out / "config.json").write_text(json.dumps(dict(
         start=a.start, count=a.count, n_words=len(surfaces), model=MODEL,
-        config=f"word{a.alpha:g}+{a.defs}/center", version=a.seed), ensure_ascii=False, indent=1), encoding="utf-8")
+        config=f"word{a.alpha:g}+{a.defs}/center", mix=a.mix, version=a.seed), ensure_ascii=False, indent=1), encoding="utf-8")
 
     for n0 in range(0, len(chosen), 256):
         ids = chosen[n0:n0 + 256]

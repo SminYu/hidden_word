@@ -4,5 +4,6 @@
  "n_words": 37720,
  "model": "gemini-embedding-2",
  "config": "word0.5+defall/center",
- "version": 174800361
+ "mix": "명사:70,동사:15,형용사:10,부사:5",
+ "version": 68140520
 }
