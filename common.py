@@ -1,5 +1,6 @@
 """어휘 로딩, 임베딩 입력 텍스트 생성, 평가셋 추출 (공용 모듈)."""
 import collections
+import csv
 import json
 import re
 from pathlib import Path
@@ -13,7 +14,7 @@ CACHE = ROOT / "cache"
 # gemini-embedding-2 대칭(symmetric) 유사도용 접두어 — 공식 문서 'Semantic similarity'
 G2_PREFIX = "task: sentence similarity | query: "
 
-VARIANTS = ("word", "def", "defonly", "defall")
+VARIANTS = ("word", "def", "defonly", "defall", "example")
 # word    : 표제어만            → 단위 = 표면형(중복 제거, 37,720)
 # def     : 표제어(원어): 뜻풀이 → 단위 = 행(의미, 40,000)
 # defonly : 첫 번째 뜻풀이만(표제어 없음) → 단위 = 행. 글자 모양 누수 0, 순수 의미
@@ -21,6 +22,7 @@ VARIANTS = ("word", "def", "defonly", "defall")
 
 
 KRDICT = ROOT / "vocab_krdict.tsv"   # merge_krdict.py 결과 (한국어기초사전에서 추가한 단어)
+EXAMPLES = ROOT / "vocab_examples.tsv"   # make_examples.py 결과 (정답 후보의 용례)
 KRDICT_GRADE = 9                     # 기초 어휘 등급(1~5) 밖 → 정답 후보가 되지 않는다
 
 
@@ -94,6 +96,11 @@ def build_units(rows, variant):
     if variant == "word":
         for w in surfaces:
             units.append(dict(text=w, surface_idx=s_idx[w], row_id=None))
+    elif variant == "example":   # 정답 후보 행의 용례만 (make_examples.py → vocab_examples.tsv)
+        with open(EXAMPLES, encoding="utf-8", newline="") as fh:
+            for rid, word, text in list(csv.reader(fh, delimiter="\t"))[1:]:
+                assert rows[int(rid)]["word"] == word, (rid, word)
+                units.append(dict(text=text, surface_idx=s_idx[word], row_id=int(rid)))
     else:
         for r in rows:
             d = all_defs(r["meaning"]) if variant == "defall" else first_def(r["meaning"])
@@ -217,6 +224,26 @@ def target_pool(rows, max_grade=4, pos="명사"):
             continue
         out.append(r["id"])
     return out
+
+
+def compound_splits(word, pos, basic):
+    """합성어 분해 후보: (어간, 앞, 뒤) 목록. 앞·뒤 모두 기초 어휘(basic)에 있는 표면형.
+
+    명사: 3글자 이상 단어 = 앞(1글자+) + 뒤(2글자+)   — 국어사전 = 국어+사전
+    동사·형용사: ~하다/되다/시키다/당하다/스럽다/롭다를 뗀 어근(3글자+)을 같은 방식으로 — 공놀이하다 = 공+놀이
+    부사: 명사와 같은 방식 (이리저리 = 이리+저리)
+    주사위(주+사위)처럼 우연히 쪼개지는 경우가 많으므로, 실제 판정은 build_puzzles 가
+    단어와 두 부분의 의미 유사도로 한다.
+    """
+    stem = word
+    if pos in ("동사", "형용사"):
+        stem = next((word[: -len(s)] for s in DERIV_SUFFIX[:6] if word.endswith(s) and len(word) > len(s)), None)
+        if stem is None:
+            return []
+    if len(stem) < 3:
+        return []
+    return [(stem, stem[:i], stem[i:]) for i in range(1, len(stem) - 1)
+            if stem[:i] in basic and stem[i:] in basic]
 
 
 def save_json(obj, path):

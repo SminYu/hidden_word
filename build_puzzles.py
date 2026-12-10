@@ -12,6 +12,7 @@
   품사 비율 명사 70 · 동사 15 · 형용사 10 · 부사 5 (%) — 20일 묶음마다 14·3·2·1개를 섞어 배치
   등급 비율 1~3등급 85 · 4등급 15 (%) — 20일 묶음마다 17·3개를 섞어 품사 순서와 짝지음
   후보 = 1~4등급 · 일반어 · 2글자 이상 (common.target_pool), 10위 유사도 하위 20%(명사 기준선) 제외
+  합성어 제외: 두 기초 어휘로 쪼개지고 의미가 두 부분 모두와 가까운 단어 (국어사전, 공놀이하다; 유사도 ≥ 0.40)
   같은 어근 묶음(공부 ↔ 공부하다)은 1년 안에 한 번만 정답으로 나온다
 
 출력 (site/data/ — GitHub Pages로 그대로 배포):
@@ -32,7 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
-from common import CACHE, ROOT, build_units, families, load_rows, target_pool
+from common import CACHE, ROOT, build_units, compound_splits, families, load_rows, target_pool
 
 MODEL = "gemini-embedding-2"
 ANSWER = 10000      # 정답 표시값 (cos×100×100 의 최댓값)
@@ -105,9 +106,32 @@ def build_space(rows, surfaces, alpha, defs="defall"):
     return U, order, starts
 
 
-def surface_cos(U, order, starts, rids):
-    S = U[rids] @ U.T
+def surface_cos(U, order, starts, rids, A=None):
+    """정답 행(rids)과 모든 표면형의 유사도 = 표면형의 뜻들 중 최댓값. A: 정답 쪽 벡터(없으면 U[rids])."""
+    S = (U[rids] if A is None else A) @ U.T
     return np.maximum.reduceat(S[:, order], starts, axis=1)
+
+
+def answer_space(rows, surfaces, wW, wD, wE):
+    """정답 쪽 벡터: normalize(wW·W + wD·D + wE·E). E = 용례 임베딩 (정답 후보 행만, cache/…/example.npy).
+
+    추측어 쪽은 build_space 의 U 그대로 — 예문은 정답의 '쓰임' 정보를 더해 순위를 매기는 데만 쓴다.
+    용례가 없는 행은 wE 를 빼고 wW·W + wD·D. 반환: {행 id: 벡터}.
+    """
+    s_idx = {w: i for i, w in enumerate(surfaces)}
+    W = center(np.load(CACHE / MODEL / "word.npy"))
+    D = center(np.load(CACHE / MODEL / "defall.npy"))
+    ex = {}
+    if wE > 0:
+        _, units = build_units(rows, "example")
+        E = center(np.load(CACHE / MODEL / "example.npy"))
+        assert len(E) == len(units), "용례 임베딩이 vocab_examples.tsv 와 맞지 않음 → make_embeddings.py --variants example"
+        ex = {u["row_id"]: e for u, e in zip(units, E)}
+
+    def vec(rid):
+        v = wW * W[s_idx[rows[rid]["word"]]] + wD * D[rid]
+        return v + wE * ex[rid] if rid in ex else v
+    return vec
 
 
 def main():
@@ -117,6 +141,8 @@ def main():
     ap.add_argument("--alpha", type=float, default=0.5, help="단어 임베딩 가중치 (나머지는 뜻풀이)")
     ap.add_argument("--defs", default="defall", choices=["defall", "defonly"],
                     help="뜻풀이 임베딩: defall=모든 뜻, defonly=첫 번째 뜻만")
+    ap.add_argument("--answer-weights", default="0.5,0.5,0",
+                    help="정답 쪽 벡터 가중치 단어,뜻풀이,예문 (추측어 쪽은 --alpha 그대로). 예문 0이면 끔")
     ap.add_argument("--seed", type=int, default=68140520, help="정답 순서 셔플 시드 (= config.json version)")
     ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
                     help="품사 비율(%). 이 비율의 최소 묶음(기본 20일) 안에서 순서를 섞는다")
@@ -125,6 +151,9 @@ def main():
                     help="정답 중 4등급 이상(어려운 단어) 비율(%%). 20일 묶음마다 3개를 섞어 배치")
     ap.add_argument("--min-s10-pct", type=float, default=20,
                     help="10위 유사도가 명사 후보 하위 이 퍼센트보다 낮은 정답(이웃이 빈약한 단어)은 제외")
+    ap.add_argument("--compound-sim", type=float, default=0.40,
+                    help="합성어 제외: 두 기초 어휘로 분해되고 단어와 두 부분의 유사도가 모두 이 값 이상이면 "
+                         "정답에서 제외 (국어사전=국어+사전, 공놀이하다=공+놀이). 0 이하면 끄기")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
     ap.add_argument("--inf-seed", type=int, default=980817768, help="무한 모드 셔플 시드 (= config.json inf.version)")
     ap.add_argument("--keep-first", type=int, default=0,
@@ -142,18 +171,35 @@ def main():
     fam = families(surfaces)
     U, order, starts = build_space(rows, surfaces, a.alpha, a.defs)
     mix = {k: int(v) for k, v in (x.split(":") for x in a.mix.split(","))}
+    wW, wD, wE = map(float, a.answer_weights.split(","))
+    avec = answer_space(rows, surfaces, wW, wD, wE)
+    A_of = lambda ids: l2n(np.stack([avec(r) for r in ids]))
 
     def s10_of(cands):
         out = np.empty(len(cands), dtype=np.float32)
         for i in range(0, len(cands), 512):
             ids = cands[i:i + 512]
-            C = surface_cos(U, order, starts, ids)
+            C = surface_cos(U, order, starts, ids, A_of(ids))
             for j, rid in enumerate(ids):
                 C[j, s_idx[rows[rid]["word"]]] = -9
                 for f in fam.get(rows[rid]["word"], ()):
                     C[j, s_idx[f]] = -9
             out[i:i + len(ids)] = -np.partition(-C, 9, axis=1)[:, 9]
         return out
+
+    # 합성어: 두 기초 어휘의 단순 결합(국어사전, 김치찌개, 공놀이하다)은 정답에서 뺀다.
+    # 의미가 두 부분 모두와 가까울 때만 합성어로 본다 → 주사위(주+사위)·운동장(운+동장) 같은 우연한 분해는 남는다.
+    basic = {r["word"] for r in rows if r.get("src", "basic") == "basic"}
+    rows_of = collections.defaultdict(list)
+    for r in rows:
+        rows_of[r["word"]].append(r["id"])
+
+    def word_sim(x, y):
+        return float((U[rows_of[x]] @ U[rows_of[y]].T).max())
+
+    def is_compound(w, pos):
+        return any(rows_of[stem] and min(word_sim(stem, p), word_sim(stem, q)) >= a.compound_sim
+                   for stem, p, q in compound_splits(w, pos, basic))
 
     # 품사별 정답 후보: 표면형당 하나 (등급이 가장 낮은 = 가장 기본적인 의미)
     pools, s10s = {}, {}
@@ -164,6 +210,10 @@ def main():
             if w not in best or rows[rid]["grade"] < rows[best[w]]["grade"]:
                 best[w] = rid
         pools[pos] = sorted(best.values())
+        if a.compound_sim > 0:
+            before = len(pools[pos])
+            pools[pos] = [rid for rid in pools[pos] if not is_compound(rows[rid]["word"], pos)]
+            print(f"{pos}: 합성어 제외 {before} → {len(pools[pos])}", file=sys.stderr)
         s10s[pos] = s10_of(pools[pos])
     # 품질 필터: 기준선은 명사 후보의 하위 백분위 (모든 품사에 같은 기준)
     cut = np.percentile(s10s["명사"], a.min_s10_pct)
@@ -251,7 +301,8 @@ def main():
                                     encoding="utf-8")
     (out / "config.json").write_text(json.dumps(dict(
         start=a.start, count=a.count, n_words=len(surfaces), model=MODEL,
-        config=f"word{a.alpha:g}+{a.defs}/center", mix=a.mix, version=a.seed,
+        config=f"word{a.alpha:g}+{a.defs}/center" + (f" answer={a.answer_weights}" if wE else ""),
+        mix=a.mix, version=a.seed,
         inf=dict(count=len(inf_chosen), version=inf_seed)), ensure_ascii=False, indent=1), encoding="utf-8")
 
     def write_set(sub, ids_all, key_offset):
@@ -261,7 +312,7 @@ def main():
             old.unlink()
         for n0 in range(0, len(ids_all), 256):
             ids = ids_all[n0:n0 + 256]
-            C = surface_cos(U, order, starts, ids)
+            C = surface_cos(U, order, starts, ids, A_of(ids))
             for j, rid in enumerate(ids):
                 n = n0 + j + 1
                 r = rows[rid]
