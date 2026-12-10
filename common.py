@@ -186,8 +186,8 @@ def onomatopoeia(word, meaning):
     return bool(_ONOMATO.search(first_def(meaning))) or (len(word) % 2 == 0 and word[:h] == word[h:])
 
 
-def target_pool(rows, max_grade=3, pos="명사"):
-    """정답 후보 행 id: 1~3등급, 일반어, 해당 품사, 2글자 이상, 뜻풀이가 참조(준말 등)뿐이 아님.
+def target_pool(rows, max_grade=4, pos="명사"):
+    """정답 후보 행 id: 1~4등급, 일반어, 해당 품사, 2글자 이상, 뜻풀이가 참조(준말 등)뿐이 아님.
 
     명사: 파생형(~하다/되다/시키다/당하다/스럽다/롭다로 끝남) 제외.
     동사·형용사: ~하다 형태는 허용(어근 명사는 🔥 파생형으로 처리됨).

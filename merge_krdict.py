@@ -13,7 +13,7 @@
   - 같은 표제어·동형어 번호의 뜻들은 「1」「2」… 로 이어 한 행으로 (vocab.xlsx 의 '의미' 열과 같은 형식)
 
 결과 vocab_krdict.tsv 는 common.load_rows() 가 vocab.xlsx 뒤에 이어 읽는다.
-이 단어들은 추측어로만 쓰이고 정답 후보(1~3등급)에는 들어가지 않는다.
+이 단어들은 추측어로만 쓰이고 정답 후보(1~4등급)에는 들어가지 않는다.
 """
 import collections
 import csv

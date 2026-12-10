@@ -10,7 +10,7 @@
 
 정답 선택:
   품사 비율 명사 70 · 동사 15 · 형용사 10 · 부사 5 (%) — 20일 묶음마다 14·3·2·1개를 섞어 배치
-  후보 = 1~3등급 · 일반어 · 2글자 이상 (common.target_pool), 10위 유사도 하위 10%(명사 기준선) 제외
+  후보 = 1~4등급 · 일반어 · 2글자 이상 (common.target_pool), 10위 유사도 하위 20%(명사 기준선) 제외
   같은 어근 묶음(공부 ↔ 공부하다)은 1년 안에 한 번만 정답으로 나온다
 
 출력 (site/data/ — GitHub Pages로 그대로 배포):
@@ -119,9 +119,13 @@ def main():
     ap.add_argument("--seed", type=int, default=68140520, help="정답 순서 셔플 시드 (= config.json version)")
     ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
                     help="품사 비율(%). 이 비율의 최소 묶음(기본 20일) 안에서 순서를 섞는다")
-    ap.add_argument("--min-s10-pct", type=float, default=10,
+    ap.add_argument("--max-grade", type=int, default=4, help="정답 후보 최대 등급 (국어 기초 어휘 1~5)")
+    ap.add_argument("--min-s10-pct", type=float, default=20,
                     help="10위 유사도가 명사 후보 하위 이 퍼센트보다 낮은 정답(이웃이 빈약한 단어)은 제외")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
+    ap.add_argument("--inf-seed", type=int, default=980817768, help="무한 모드 셔플 시드 (= config.json inf.version)")
+    ap.add_argument("--keep-first", type=int, default=0,
+                    help="이미 공개된 앞쪽 매일 문제 K개의 정답은 유지하고 나머지만 새로 뽑는다 (version 유지)")
     ap.add_argument("--inf-count", type=int, default=1000,
                     help="무한 모드 문제 수 (매일 문제와 겹치지 않는 별도 정답, data/inf/)")
     ap.add_argument("--keep-answers", action="store_true",
@@ -152,7 +156,7 @@ def main():
     pools, s10s = {}, {}
     for pos in mix:
         best = {}
-        for rid in target_pool(rows, pos=pos):
+        for rid in target_pool(rows, max_grade=a.max_grade, pos=pos):
             w = rows[rid]["word"]
             if w not in best or rows[rid]["grade"] < rows[best[w]]["grade"]:
                 best[w] = rid
@@ -200,8 +204,8 @@ def main():
     used, chosen = set(), []
     slots = make_slots(rnd, a.count)
     inf_pools = {pos: v[:] for pos, v in pools.items()}  # 무한 모드는 같은 후보를 다른 순서로
-    if a.keep_answers:
-        kept, old_cfg = read_answers(out, rows)
+    if a.keep_answers or a.keep_first:
+        kept, old_cfg = read_answers(out, rows, count=a.keep_first or None)
         a.start, a.seed = old_cfg["start"], old_cfg["version"]
         for rid in kept:
             chosen.append(rid)
@@ -211,7 +215,7 @@ def main():
     print("매일 문제 품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in chosen)), file=sys.stderr)
 
     # 무한 모드: 매일 문제 정답·어근 묶음과 겹치지 않는 정답 (별도 시드)
-    inf_seed = a.seed + 1
+    inf_seed = a.inf_seed
     inf_chosen = []
     old_inf = None
     if a.keep_answers and (out / "inf").exists():
