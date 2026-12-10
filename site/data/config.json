@@ -1,7 +1,7 @@
 {
  "start": "2026-12-10",
  "count": 365,
- "n_words": 37720,
+ "n_words": 51380,
  "model": "gemini-embedding-2",
  "config": "word0.5+defall/center",
  "mix": "명사:70,동사:15,형용사:10,부사:5",
