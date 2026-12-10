@@ -28,6 +28,8 @@ python -m http.server 8000 --directory site
 - 정답과 가까운 1,000개 안에 들면 순위와 막대가 표시됩니다 (막대는 로그 척도: 1위 빨강 → 1,000위 파랑).
 - 힌트: 지금까지 가장 가까운 순위의 절반 순위 단어를 알려 줍니다 (1,000위 안이 없으면 500위).
 - 정답의 파생어(정답 ‘협동’ ↔ ‘협동하다’)는 순위에서 빼고 🔥로 표시합니다.
+- 정답을 맞히거나 포기한 뒤에도 단어를 넣어 나머지 순위를 확인할 수 있습니다 (기록·공유에는 미포함).
+- 오늘 문제를 맞히면 **무한 모드**(`?mode=inf`)가 열립니다. 미리 계산한 1,000문제 중 안 푼 문제가 무작위로 이어집니다.
 - 지난 문제는 `?n=번호`로 다시 풀 수 있고, 진행 상황·통계는 브라우저(localStorage)에 저장됩니다.
 
 ## 단어와 유사도
@@ -77,7 +79,8 @@ python build_puzzles.py --count 365 --start 2026-12-10
 | `site/` | 배포되는 게임 (HTML/CSS/JS, 빌드 없음) |
 | `site/data/words.json` | 입력 가능한 표제어 목록 |
 | `site/data/config.json` | 시작 날짜·퍼즐 수 |
-| `site/data/p/NNNN.bin` | 퍼즐 하나 (정답 정보 + 단어별 점수 int16, 약 100KB) |
+| `site/data/p/NNNN.bin` | 매일 문제 하나 (정답 정보 + 단어별 점수 int16, 약 100KB) |
+| `site/data/inf/NNNN.bin` | 무한 모드 문제 1,000개 (매일 문제·어근 묶음과 겹치지 않는 정답, 합계 약 100MB) |
 | `merge_krdict.py` | 한국어기초사전 엑셀에서 추가 단어 추출 → `vocab_krdict.tsv` |
 | `make_embeddings.py` | Gemini 임베딩 생성 |
 | `build_puzzles.py` | 퍼즐 데이터 생성 |

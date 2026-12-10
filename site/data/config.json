@@ -5,5 +5,9 @@
  "model": "gemini-embedding-2",
  "config": "word0.5+defall/center",
  "mix": "명사:70,동사:15,형용사:10,부사:5",
- "version": 68140520
+ "version": 68140520,
+ "inf": {
+  "count": 1000,
+  "version": 68140521
+ }
 }

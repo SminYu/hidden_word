@@ -10,18 +10,53 @@
   let answerData = null;
   let busy = false;
 
+  // ------------------------------------------------------------ 모드
+  // daily: 날짜별 문제 (data/p/), inf: 무한 모드 (data/inf/, 오늘 문제를 맞히면 열림)
+  let MODE = "daily";
+  const INF_KEY = 1000000;  // build_puzzles.py 의 INF_KEY (무한 모드 키스트림 번호 = n + INF_KEY)
+  const isInf = () => MODE === "inf";
+
   // ------------------------------------------------------------ 저장
   // 퍼즐 세트가 바뀌면(config.json 의 version) 이전 기록은 다른 정답의 것이므로 무시한다.
-  const key = (n) => `hw:puzzle:${n}`;
+  const key = (n) => (isInf() ? `hw:inf:${n}` : `hw:puzzle:${n}`);
+  const setVersion = () => (isInf() ? CFG.inf.version : CFG.version);
   const loadState = (n) => {
     try {
       const s = JSON.parse(localStorage.getItem(key(n)));
-      if (s && s.n === n && s.v === CFG.version) return s;
+      if (s && s.n === n && s.v === setVersion()) return s;
     } catch (_) {}
-    return { n, v: CFG.version, guesses: [], solved: false, gaveUp: false, hints: 0 };
+    return { n, v: setVersion(), guesses: [], solved: false, gaveUp: false, hints: 0 };
   };
   const save = () => localStorage.setItem(key(S.n), JSON.stringify(S));
   const finished = () => S.solved || S.gaveUp;
+  // 정답을 맞히거나 포기한 뒤의 추측(after)은 순위 확인용: 추측 횟수·공유·통계에서 뺀다
+  const tries = (st) => st.guesses.filter((g) => !g.hint && !g.after).length;
+
+  function readState(k, v) {
+    try { const s = JSON.parse(localStorage.getItem(k)); return s && s.v === v ? s : null; } catch (_) { return null; }
+  }
+  // 무한 모드는 오늘 문제를 맞힌 뒤에 열린다
+  const infUnlocked = () => {
+    if (!CFG.inf) return false;
+    const s = readState(`hw:puzzle:${todayN()}`, CFG.version);
+    return !!(s && s.solved);
+  };
+  function pickInf(exclude) {
+    const open = [];
+    for (let n = 1; n <= CFG.inf.count; n++) {
+      if (n === exclude) continue;
+      const s = readState(`hw:inf:${n}`, CFG.inf.version);
+      if (!s || !(s.solved || s.gaveUp)) open.push(n);
+    }
+    return open.length ? open[Math.floor(Math.random() * open.length)] : null;
+  }
+  const infURL = (n) => `${location.pathname}?mode=inf&i=${n}`;
+  function goNextInf() {
+    const n = pickInf(S.n);
+    if (!n) { toast("무한 모드 문제를 모두 풀었습니다!"); return; }
+    localStorage.setItem("hw:inf:cur", String(n));
+    location.href = infURL(n);
+  }
 
   // ------------------------------------------------------------ 퍼즐 엔진 (서버 없이 브라우저에서 계산)
   // 데이터: data/words.json, data/config.json, data/p/NNNN.bin (build_puzzles.py 가 생성)
@@ -54,9 +89,10 @@
   }
 
   async function loadPuzzle(n) {
-    const r = await fetch(`data/p/${String(n).padStart(4, "0")}.bin`, { cache: "no-cache" });
+    const dir = isInf() ? "inf" : "p";
+    const r = await fetch(`data/${dir}/${String(n).padStart(4, "0")}.bin`, { cache: "no-cache" });
     if (!r.ok) throw new Error("없는 문제입니다.");
-    const b = unmask(await r.arrayBuffer(), n);
+    const b = unmask(await r.arrayBuffer(), isInf() ? n + INF_KEY : n);
     if (String.fromCharCode(...b.subarray(0, 4)) !== "GKP1") throw new Error("퍼즐 파일이 올바르지 않습니다.");
     const len = new DataView(b.buffer).getUint32(4, true);
     const meta = JSON.parse(new TextDecoder().decode(b.subarray(8, 8 + len)));
@@ -165,8 +201,9 @@
     if (g.correct) tr.className = "correct";
     const no = document.createElement("td");
     no.className = "c-no";
-    no.textContent = g.hint ? "💡" : g.idx;
+    no.textContent = g.hint ? "💡" : g.after ? `+${g.idx}` : g.idx;
     if (g.hint) no.title = "힌트";
+    if (g.after) { tr.classList.add("after"); no.title = "정답 공개 후 추측 (기록에 포함되지 않음)"; }
     const w = document.createElement("td");
     w.className = "word";
     w.textContent = g.word;
@@ -183,7 +220,7 @@
       ? (a, b) => b.idx - a.idx
       : (a, b) => (b.correct - a.correct) || (b.score - a.score));
     const lt = $("#latest"), lb = $("#list");
-    lt.replaceChildren(latest && !finished() ? row(latest) : "");
+    lt.replaceChildren(latest && (!finished() || latest.after) ? row(latest) : "");
     lb.replaceChildren(...list.map(row));
     $("#empty").hidden = S.guesses.length > 0;
     $("#guesses").hidden = S.guesses.length === 0;
@@ -191,9 +228,9 @@
 
   function renderControls() {
     const done = finished();
-    $("#guess").disabled = done;
-    $("#submit").disabled = done;
+    $("#guess").placeholder = done ? "다른 단어의 순위도 확인" : "추측할 단어를 입력하세요";
     $("#hint-btn").disabled = done;
+    if (P) $("#inf-btn").hidden = isInf() || !infUnlocked();
     $("#giveup-btn").disabled = done;
     $("#hint-btn").hidden = done;
     $("#giveup-btn").hidden = done;
@@ -202,7 +239,7 @@
   function counts() {
     const c = { fire: 0, r10: 0, r100: 0, r1000: 0, cold: 0 };
     for (const g of S.guesses) {
-      if (g.correct) continue;
+      if (g.correct || g.after) continue;
       if (g.family) c.fire++;
       else if (g.rank && g.rank <= 10) c.r10++;
       else if (g.rank && g.rank <= 100) c.r100++;
@@ -213,26 +250,26 @@
   }
 
   function shareText() {
-    const tries = S.guesses.filter((g) => !g.hint).length;
+    const t = tries(S);
     const c = counts();
-    const head = S.solved
-      ? `${GAME} #${S.n} 🎉 ${tries}번째 추측 만에 정답!`
-      : `${GAME} #${S.n} 😢 ${tries}번 추측 후 포기`;
+    const name = isInf() ? `${GAME} 무한 #${S.n}` : `${GAME} #${S.n}`;
+    const head = S.solved ? `${name} 🎉 ${t}번째 추측 만에 정답!` : `${name} 😢 ${t}번 추측 후 포기`;
     const parts = [];
     if (c.fire) parts.push(`🔥${c.fire}`);
     parts.push(`🟥${c.r10}`, `🟧${c.r100}`, `🟨${c.r1000}`, `⬜${c.cold}`);
-    return `${head}\n힌트 ${S.hints}회 · ${parts.join(" ")}\n${location.origin}${location.pathname}?n=${S.n}`;
+    const link = isInf() ? infURL(S.n) : `${location.pathname}?n=${S.n}`;
+    return `${head}\n힌트 ${S.hints}회 · ${parts.join(" ")}\n${location.origin}${link}`;
   }
 
   function renderResult() {
     const box = $("#result");
     if (!finished() || !answerData) { box.hidden = true; return; }
     const a = answerData;
-    const tries = S.guesses.filter((g) => !g.hint).length;
+    const t = tries(S);
     box.className = "result" + (S.solved ? "" : " gaveup");
     box.replaceChildren();
     const h = document.createElement("h2");
-    h.textContent = S.solved ? `🎉 ${tries}번째 추측 만에 맞혔습니다!` : "정답은 이 단어였습니다";
+    h.textContent = S.solved ? `🎉 ${t}번째 추측 만에 맞혔습니다!` : "정답은 이 단어였습니다";
     const ans = document.createElement("div");
     const word = document.createElement("span");
     word.className = "answer";
@@ -258,11 +295,27 @@
     top.textContent = "가까운 단어 1,000개";
     top.onclick = openTop;
     btns.append(share, top);
+    if (isInf()) {
+      const next = document.createElement("button");
+      next.className = "primary";
+      next.textContent = "다음 문제 ▶";
+      next.onclick = goNextInf;
+      btns.append(next);
+    } else if (infUnlocked()) {
+      const inf = document.createElement("button");
+      inf.textContent = "무한 모드 ▶";
+      inf.onclick = () => { location.href = `${location.pathname}?mode=inf`; };
+      btns.append(inf);
+    }
     const sub = document.createElement("p");
     sub.className = "meta";
     sub.style.margin = "0 0 10px";
     sub.textContent = `힌트 ${S.hints}회 사용 · 정답과 가장 가까운 단어: ${a.top[0][0]} (${fmt(a.top[0][1])})`;
-    box.append(h, ans, mean, sub, btns);
+    const cont = document.createElement("p");
+    cont.className = "meta";
+    cont.style.margin = "0 0 10px";
+    cont.textContent = "계속 단어를 넣어 나머지 순위를 확인할 수 있습니다. 이후 추측(+번호)은 기록에 포함되지 않습니다.";
+    box.append(h, ans, mean, sub, cont, btns);
     box.hidden = false;
   }
 
@@ -281,7 +334,7 @@
   const norm = (w) => w.normalize("NFC").replace(/\s+/g, "");
 
   async function submit() {
-    if (busy || finished()) return;
+    if (busy) return;
     const input = $("#guess");
     const word = norm(input.value);
     if (!word) return;
@@ -296,10 +349,18 @@
     busy = true;
     try {
       const r = evalGuess(word);
+      const after = finished();
       const g = { ...r, idx: S.guesses.filter((x) => !x.hint).length + 1 };
+      if (after) g.after = true;
       S.guesses.push(g);
       latest = g;
       input.value = "";
+      if (after) {
+        msg(g.correct ? "정답입니다. (공개 후 입력이라 기록에는 반영되지 않습니다)" : "", true);
+        save();
+        render();
+        return;
+      }
       if (g.correct) {
         S.solved = true;
         msg("");
@@ -314,7 +375,7 @@
       msg(e.message);
     } finally {
       busy = false;
-      if (!finished()) input.focus();
+      input.focus();
     }
   }
 
@@ -388,13 +449,20 @@
     for (let n = solvedN.has(P.today) ? P.today : P.today - 1; n >= 1 && solvedN.has(n); n--) streak++;
     let best = 0, run = 0;
     for (let n = 1; n <= P.today; n++) { run = solvedN.has(n) ? run + 1 : 0; best = Math.max(best, run); }
-    const avg = won.length
-      ? Math.round(won.reduce((a, g) => a + g.guesses.filter((x) => !x.hint).length, 0) / won.length)
-      : 0;
+    const avg = won.length ? Math.round(won.reduce((a, g) => a + tries(g), 0) / won.length) : 0;
+    const inf = [];
+    if (CFG.inf) {
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (!/^hw:inf:\d+$/.test(k)) continue;
+        try { const s = JSON.parse(localStorage.getItem(k)); if (s.v === CFG.inf.version && s.solved) inf.push(s); } catch (_) {}
+      }
+    }
+    const infAvg = inf.length ? Math.round(inf.reduce((a, g) => a + tries(g), 0) / inf.length) : 0;
     const items = [
       [games.length, "플레이"], [won.length, "정답"], [streak, "연속 정답"], [best, "최장 연속"],
       [games.length ? Math.round((won.length / games.length) * 100) + "%" : "-", "정답률"],
-      [avg || "-", "평균 추측"],
+      [avg || "-", "평균 추측"], [inf.length, "무한 모드 정답"], [infAvg || "-", "무한 평균 추측"],
     ];
     $("#stats-body").replaceChildren(...items.map(([v, c]) => {
       const d = document.createElement("div");
@@ -447,6 +515,11 @@
     $("#prev").onclick = () => go(P.n - 1);
     $("#next").onclick = () => go(P.n + 1);
     $("#today").onclick = () => go(P.today);
+    $("#inf-btn").onclick = () => { location.href = `${location.pathname}?mode=inf`; };
+    $("#skip").onclick = () => {
+      if (S.guesses.length && !finished() && !confirm("이 문제를 두고 다른 문제로 갈까요? 진행 상황은 저장됩니다.")) return;
+      goNextInf();
+    };
   }
 
   async function init() {
@@ -455,25 +528,47 @@
       [CFG, WORDS] = await Promise.all([getJSON("data/config.json"), getJSON("data/words.json")]);
       W_IDX = new Map(WORDS.map((w, i) => [w, i]));
       const today = todayN();
-      const q = parseInt(new URLSearchParams(location.search).get("n"), 10);
-      const n = Number.isInteger(q) && q >= 1 && q <= today ? q : today;
-      if (q && n !== q) msg("아직 열리지 않았거나 없는 문제입니다. 오늘 문제를 보여 드립니다.");
+      const params = new URLSearchParams(location.search);
+      let n = today;
+      if (params.get("mode") === "inf") {
+        if (infUnlocked()) {
+          MODE = "inf";
+          const i = parseInt(params.get("i"), 10);
+          const cur = parseInt(localStorage.getItem("hw:inf:cur"), 10);
+          n = Number.isInteger(i) && i >= 1 && i <= CFG.inf.count ? i
+            : Number.isInteger(cur) && cur >= 1 && cur <= CFG.inf.count ? cur : pickInf();
+          if (!n) { MODE = "daily"; n = today; msg("무한 모드 문제를 모두 풀었습니다!", true); }
+          else localStorage.setItem("hw:inf:cur", String(n));
+        } else {
+          msg("무한 모드는 오늘 문제를 맞히면 열립니다.");
+        }
+      } else {
+        const q = parseInt(params.get("n"), 10);
+        n = Number.isInteger(q) && q >= 1 && q <= today ? q : today;
+        if (q && n !== q) msg("아직 열리지 않았거나 없는 문제입니다. 오늘 문제를 보여 드립니다.");
+      }
       Z = await loadPuzzle(n);
-      P = { n, today, date: new Date(Date.parse(CFG.start) + (n - 1) * 864e5).toISOString().slice(0, 10),
+      P = { n, today, date: isInf() ? "" : new Date(Date.parse(CFG.start) + (n - 1) * 864e5).toISOString().slice(0, 10),
             s1: Z.s1, s10: Z.s10, s1000: Z.s1000 };
     } catch (e) {
       msg(e.message);
       return;
     }
-    $("#puzzle-no").textContent = P.n.toLocaleString();
-    $("#puzzle-date").textContent = `(${P.date})`;
+    document.body.classList.toggle("inf", isInf());
+    $("#mode-label").textContent = isInf() ? "무한 모드 " : "";
+    $("#puzzle-no").textContent = (isInf() ? "#" : "") + P.n.toLocaleString();
+    $("#puzzle-suffix").textContent = isInf() ? " 문제" : "번째 히든 워드";
+    $("#puzzle-date").textContent = P.date ? `(${P.date})` : "";
     $("#s1").textContent = fmt(P.s1);
     $("#s10").textContent = fmt(P.s10);
     $("#s1000").textContent = fmt(P.s1000);
-    $("#archive-label").textContent = `#${P.n}${P.n === P.today ? " · 오늘" : ""}`;
+    $("#archive-label").textContent = isInf() ? `무한 모드 #${P.n}` : `#${P.n}${P.n === P.today ? " · 오늘" : ""}`;
+    $("#prev").hidden = $("#next").hidden = isInf();
     $("#prev").disabled = P.n <= 1;
     $("#next").disabled = P.n >= P.today;
-    $("#today").hidden = P.n === P.today;
+    $("#today").hidden = !isInf() && P.n === P.today;
+    $("#skip").hidden = !isInf();
+    $("#inf-btn").hidden = isInf() || !infUnlocked();
     S = loadState(P.n);
     if (!localStorage.getItem("hw:seen")) {
       localStorage.setItem("hw:seen", "1");
@@ -481,7 +576,7 @@
     }
     render();
     if (finished()) finish();
-    else $("#guess").focus();
+    $("#guess").focus();
   }
 
   init();

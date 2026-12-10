@@ -14,6 +14,7 @@
   같은 어근 묶음(공부 ↔ 공부하다)은 1년 안에 한 번만 정답으로 나온다
 
 출력 (site/data/ — GitHub Pages로 그대로 배포):
+  inf/NNNN.bin    무한 모드 퍼즐 (매일 문제와 겹치지 않는 정답, 키스트림 번호 = n + 1,000,000)
   words.json      입력 가능한 표면형 37,720개 (점수 배열의 순서)
   config.json     1번 퍼즐 날짜(KST)·퍼즐 수
   p/NNNN.bin      퍼즐 하나: 메타(정답·뜻풀이·파생형) + int16 점수(cos×100×100) × 단어 수,
@@ -60,6 +61,9 @@ def encode(n, meta, score):
     return (np.frombuffer(raw, dtype=np.uint8) ^ keystream(n, len(raw))).tobytes()
 
 
+INF_KEY = 1_000_000   # 무한 모드 파일의 키스트림 번호 = 문제 번호 + INF_KEY (app.js 와 같아야 함)
+
+
 def decode(n, raw):
     b = (np.frombuffer(raw, dtype=np.uint8) ^ keystream(n, len(raw))).tobytes()
     assert b[:4] == MAGIC, f"퍼즐 {n} 형식 오류"
@@ -67,13 +71,13 @@ def decode(n, raw):
     return json.loads(b[8:8 + L])
 
 
-def read_answers(out, rows):
+def read_answers(out, rows, sub="p", key_offset=0, count=None):
     """기존 퍼즐 파일에서 정답 행 id 를 되찾는다 (표기·품사·뜻풀이가 같은 행)."""
     cfg = json.loads((out / "config.json").read_text(encoding="utf-8"))
     key = {(r["word"], r["pos"], r["meaning"]): r["id"] for r in rows if r["src"] == "basic"}
     rids = []
-    for n in range(1, cfg["count"] + 1):
-        m = decode(n, (out / "p" / f"{n:04d}.bin").read_bytes())
+    for n in range(1, (count or cfg["count"]) + 1):
+        m = decode(n + key_offset, (out / sub / f"{n:04d}.bin").read_bytes())
         rids.append(key[(m["word"], m["pos"], m["meaning"])])
     return rids, cfg
 
@@ -118,6 +122,8 @@ def main():
     ap.add_argument("--min-s10-pct", type=float, default=10,
                     help="10위 유사도가 명사 후보 하위 이 퍼센트보다 낮은 정답(이웃이 빈약한 단어)은 제외")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
+    ap.add_argument("--inf-count", type=int, default=1000,
+                    help="무한 모드 문제 수 (매일 문제와 겹치지 않는 별도 정답, data/inf/)")
     ap.add_argument("--keep-answers", action="store_true",
                     help="이미 만든 퍼즐(site/data)의 정답·시작일·version 을 그대로 두고 점수만 다시 계산 "
                          "(단어를 추가했을 때). --count 가 더 크면 뒤에 새 정답을 이어 붙인다")
@@ -165,67 +171,97 @@ def main():
     # 묶음 단위로 고정되므로 --count 를 늘려도 앞쪽 문제는 바뀌지 않는다.
     g = math.gcd(*mix.values())
     block = [pos for pos, v in mix.items() for _ in range(v // g)]
-    slots = []
-    while len(slots) < a.count:
-        b = block[:]
-        rnd.shuffle(b)
-        slots += b
-    slots = slots[: a.count]
 
-    # 품사별로 섞인 후보를 차례로 꺼내되, 이미 나온 정답과 같은 단어·같은 어근 묶음이면 건너뛴다
-    used, chosen, ptr = set(), [], dict.fromkeys(mix, 0)
+    def make_slots(rng, n):
+        slots = []
+        while len(slots) < n:
+            b = block[:]
+            rng.shuffle(b)
+            slots += b
+        return slots[:n]
+
+    def pick(slots, pools, used, chosen):
+        """품사별로 섞인 후보를 차례로 꺼내되, 이미 나온 정답과 같은 단어·같은 어근 묶음이면 건너뛴다."""
+        ptr = dict.fromkeys(pools, 0)
+        for pos in slots[len(chosen):]:
+            while True:
+                if ptr[pos] >= len(pools[pos]):
+                    sys.exit(f"{pos} 후보 부족 (--count/--inf-count 줄이기)")
+                rid = pools[pos][ptr[pos]]
+                ptr[pos] += 1
+                w = rows[rid]["word"]
+                if w not in used:
+                    break
+            chosen.append(rid)
+            used |= {w} | fam.get(w, set())
+        return chosen
+
+    out = Path(a.out)
+    used, chosen = set(), []
+    slots = make_slots(rnd, a.count)
+    inf_pools = {pos: v[:] for pos, v in pools.items()}  # 무한 모드는 같은 후보를 다른 순서로
     if a.keep_answers:
-        kept, old_cfg = read_answers(Path(a.out), rows)
+        kept, old_cfg = read_answers(out, rows)
         a.start, a.seed = old_cfg["start"], old_cfg["version"]
         for rid in kept:
             chosen.append(rid)
             used |= {rows[rid]["word"]} | fam.get(rows[rid]["word"], set())
         print(f"기존 정답 {len(kept)}개 유지 (시작 {a.start}, version {a.seed})", file=sys.stderr)
-    for pos in slots[len(chosen):]:
-        while True:
-            if ptr[pos] >= len(pools[pos]):
-                sys.exit(f"{pos} 후보 부족 (--count 줄이기)")
-            rid = pools[pos][ptr[pos]]
-            ptr[pos] += 1
-            w = rows[rid]["word"]
-            if w not in used:
-                break
-        chosen.append(rid)
-        used |= {w} | fam.get(w, set())
-    chosen = chosen[: a.count]
-    print("품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in chosen)), file=sys.stderr)
+    chosen = pick(slots, pools, used, chosen)[: a.count]
+    print("매일 문제 품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in chosen)), file=sys.stderr)
 
-    out = Path(a.out)
-    pdir = out / "p"
-    pdir.mkdir(parents=True, exist_ok=True)
-    for old in pdir.glob("*.bin"):
-        old.unlink()
+    # 무한 모드: 매일 문제 정답·어근 묶음과 겹치지 않는 정답 (별도 시드)
+    inf_seed = a.seed + 1
+    inf_chosen = []
+    old_inf = None
+    if a.keep_answers and (out / "inf").exists():
+        old_inf = json.loads((out / "config.json").read_text(encoding="utf-8")).get("inf")
+    if old_inf:
+        inf_seed = old_inf["version"]
+        kept, _ = read_answers(out, rows, "inf", INF_KEY, old_inf["count"])
+        inf_chosen = kept[: a.inf_count]
+        for rid in inf_chosen:
+            used |= {rows[rid]["word"]} | fam.get(rows[rid]["word"], set())
+        print(f"기존 무한 모드 정답 {len(inf_chosen)}개 유지", file=sys.stderr)
+    inf_rnd = random.Random(inf_seed)
+    for pos in mix:
+        inf_rnd.shuffle(inf_pools[pos])
+    inf_chosen = pick(make_slots(inf_rnd, a.inf_count), inf_pools, used, inf_chosen)
+    print("무한 모드 품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in inf_chosen)), file=sys.stderr)
+
     (out / "words.json").write_text(json.dumps(surfaces, ensure_ascii=False, separators=(",", ":")),
                                     encoding="utf-8")
     (out / "config.json").write_text(json.dumps(dict(
         start=a.start, count=a.count, n_words=len(surfaces), model=MODEL,
-        config=f"word{a.alpha:g}+{a.defs}/center", mix=a.mix, version=a.seed), ensure_ascii=False, indent=1), encoding="utf-8")
+        config=f"word{a.alpha:g}+{a.defs}/center", mix=a.mix, version=a.seed,
+        inf=dict(count=len(inf_chosen), version=inf_seed)), ensure_ascii=False, indent=1), encoding="utf-8")
 
-    for n0 in range(0, len(chosen), 256):
-        ids = chosen[n0:n0 + 256]
-        C = surface_cos(U, order, starts, ids)
-        for j, rid in enumerate(ids):
-            n = n0 + j + 1
-            r = rows[rid]
-            t = s_idx[r["word"]]
-            fam_idx = [s_idx[f] for f in fam.get(r["word"], ())]
-            score = np.round(C[j] * 10000).astype(np.int16)
-            meta = dict(n=n, word=r["word"], origin=r["origin"], pos=r["pos"], wtype=r["wtype"],
-                        grade=r["grade"], meaning=r["meaning"],
-                        fam=[[int(i), int(score[i])] for i in fam_idx])
-            score[t] = ANSWER
-            score[fam_idx] = FAMILY
-            (pdir / f"{n:04d}.bin").write_bytes(encode(n, meta, score))
-        print(f"  {min(n0 + 256, len(chosen))}/{len(chosen)}", file=sys.stderr)
+    def write_set(sub, ids_all, key_offset):
+        pdir = out / sub
+        pdir.mkdir(parents=True, exist_ok=True)
+        for old in pdir.glob("*.bin"):
+            old.unlink()
+        for n0 in range(0, len(ids_all), 256):
+            ids = ids_all[n0:n0 + 256]
+            C = surface_cos(U, order, starts, ids)
+            for j, rid in enumerate(ids):
+                n = n0 + j + 1
+                r = rows[rid]
+                t = s_idx[r["word"]]
+                fam_idx = [s_idx[f] for f in fam.get(r["word"], ())]
+                score = np.round(C[j] * 10000).astype(np.int16)
+                meta = dict(n=n, word=r["word"], origin=r["origin"], pos=r["pos"], wtype=r["wtype"],
+                            grade=r["grade"], meaning=r["meaning"],
+                            fam=[[int(i), int(score[i])] for i in fam_idx])
+                score[t] = ANSWER
+                score[fam_idx] = FAMILY
+                (pdir / f"{n:04d}.bin").write_bytes(encode(n + key_offset, meta, score))
+            print(f"  [{sub}] {min(n0 + 256, len(ids_all))}/{len(ids_all)}", file=sys.stderr)
+        size = sum(p.stat().st_size for p in pdir.glob("*.bin")) / 1e6
+        print(f"완료: {pdir} (퍼즐 {len(ids_all)}개, {size:.1f}MB)", file=sys.stderr)
 
-    size = sum(p.stat().st_size for p in pdir.glob("*.bin")) / 1e6
-    print(f"완료: {out} (퍼즐 {a.count}개, {size:.1f}MB)", file=sys.stderr)
-
+    write_set("p", chosen, 0)
+    write_set("inf", inf_chosen, INF_KEY)
 
 if __name__ == "__main__":
     main()
