@@ -10,6 +10,7 @@
 
 정답 선택:
   품사 비율 명사 70 · 동사 15 · 형용사 10 · 부사 5 (%) — 20일 묶음마다 14·3·2·1개를 섞어 배치
+  등급 비율 1~3등급 85 · 4등급 15 (%) — 20일 묶음마다 17·3개를 섞어 품사 순서와 짝지음
   후보 = 1~4등급 · 일반어 · 2글자 이상 (common.target_pool), 10위 유사도 하위 20%(명사 기준선) 제외
   같은 어근 묶음(공부 ↔ 공부하다)은 1년 안에 한 번만 정답으로 나온다
 
@@ -120,6 +121,8 @@ def main():
     ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
                     help="품사 비율(%). 이 비율의 최소 묶음(기본 20일) 안에서 순서를 섞는다")
     ap.add_argument("--max-grade", type=int, default=4, help="정답 후보 최대 등급 (국어 기초 어휘 1~5)")
+    ap.add_argument("--hard-pct", type=int, default=15,
+                    help="정답 중 4등급 이상(어려운 단어) 비율(%%). 20일 묶음마다 3개를 섞어 배치")
     ap.add_argument("--min-s10-pct", type=float, default=20,
                     help="10위 유사도가 명사 후보 하위 이 퍼센트보다 낮은 정답(이웃이 빈약한 단어)은 제외")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
@@ -170,29 +173,38 @@ def main():
         pools[pos] = [rid for rid, v in zip(pools[pos], s10s[pos]) if v >= cut]
         rnd.shuffle(pools[pos])
         print(f"{pos}: 후보 {before} → 품질 필터 후 {len(pools[pos])} (10위 유사도 ≥ {cut:.3f})", file=sys.stderr)
+    # 등급 층: hard = 4등급 이상, base = 1~3등급. 후보 목록을 (품사, 층)별로 나눈다
+    tier = lambda rid: "hard" if rows[rid]["grade"] >= 4 else "base"
+    pools = {(pos, t): [rid for rid in pools[pos] if tier(rid) == t] for pos in mix for t in ("base", "hard")}
 
     # 날짜별 품사: 비율의 최소 묶음(70/15/10/5 → 20일: 14/3/2/1)마다 순서를 섞는다.
     # 묶음 단위로 고정되므로 --count 를 늘려도 앞쪽 문제는 바뀌지 않는다.
-    g = math.gcd(*mix.values())
-    block = [pos for pos, v in mix.items() for _ in range(v // g)]
+    # 등급 층도 같은 방식: hard 15% → 20일 묶음마다 hard 3 · base 17 (품사 묶음과 따로 섞어 짝지음)
+    def blocks(ratio):
+        g = math.gcd(*[v for v in ratio.values() if v])
+        return [k for k, v in ratio.items() for _ in range(v // g)]
+    block = blocks(mix)
+    tblock = blocks({"base": 100 - a.hard_pct, "hard": a.hard_pct})
 
     def make_slots(rng, n):
-        slots = []
-        while len(slots) < n:
-            b = block[:]
-            rng.shuffle(b)
-            slots += b
-        return slots[:n]
+        def seq(b0):
+            out = []
+            while len(out) < n:
+                b = b0[:]
+                rng.shuffle(b)
+                out += b
+            return out[:n]
+        return list(zip(seq(block), seq(tblock)))
 
     def pick(slots, pools, used, chosen):
-        """품사별로 섞인 후보를 차례로 꺼내되, 이미 나온 정답과 같은 단어·같은 어근 묶음이면 건너뛴다."""
+        """(품사, 등급 층)별로 섞인 후보를 차례로 꺼내되, 이미 나온 정답과 같은 단어·같은 어근 묶음이면 건너뛴다."""
         ptr = dict.fromkeys(pools, 0)
-        for pos in slots[len(chosen):]:
+        for slot in slots[len(chosen):]:
             while True:
-                if ptr[pos] >= len(pools[pos]):
-                    sys.exit(f"{pos} 후보 부족 (--count/--inf-count 줄이기)")
-                rid = pools[pos][ptr[pos]]
-                ptr[pos] += 1
+                if ptr[slot] >= len(pools[slot]):
+                    sys.exit(f"{slot} 후보 부족 (--count/--inf-count 줄이기)")
+                rid = pools[slot][ptr[slot]]
+                ptr[slot] += 1
                 w = rows[rid]["word"]
                 if w not in used:
                     break
@@ -203,7 +215,7 @@ def main():
     out = Path(a.out)
     used, chosen = set(), []
     slots = make_slots(rnd, a.count)
-    inf_pools = {pos: v[:] for pos, v in pools.items()}  # 무한 모드는 같은 후보를 다른 순서로
+    inf_pools = {k: v[:] for k, v in pools.items()}  # 무한 모드는 같은 후보를 다른 순서로
     if a.keep_answers or a.keep_first:
         kept, old_cfg = read_answers(out, rows, count=a.keep_first or None)
         a.start, a.seed = old_cfg["start"], old_cfg["version"]
@@ -212,7 +224,9 @@ def main():
             used |= {rows[rid]["word"]} | fam.get(rows[rid]["word"], set())
         print(f"기존 정답 {len(kept)}개 유지 (시작 {a.start}, version {a.seed})", file=sys.stderr)
     chosen = pick(slots, pools, used, chosen)[: a.count]
-    print("매일 문제 품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in chosen)), file=sys.stderr)
+    dist = lambda ids: (dict(collections.Counter(rows[r]["pos"] for r in ids)),
+                        dict(sorted(collections.Counter(rows[r]["grade"] for r in ids).items())))
+    print("매일 문제 품사·등급 분포:", *dist(chosen), file=sys.stderr)
 
     # 무한 모드: 매일 문제 정답·어근 묶음과 겹치지 않는 정답 (별도 시드)
     inf_seed = a.inf_seed
@@ -228,10 +242,10 @@ def main():
             used |= {rows[rid]["word"]} | fam.get(rows[rid]["word"], set())
         print(f"기존 무한 모드 정답 {len(inf_chosen)}개 유지", file=sys.stderr)
     inf_rnd = random.Random(inf_seed)
-    for pos in mix:
-        inf_rnd.shuffle(inf_pools[pos])
+    for k in inf_pools:
+        inf_rnd.shuffle(inf_pools[k])
     inf_chosen = pick(make_slots(inf_rnd, a.inf_count), inf_pools, used, inf_chosen)
-    print("무한 모드 품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in inf_chosen)), file=sys.stderr)
+    print("무한 모드 품사·등급 분포:", *dist(inf_chosen), file=sys.stderr)
 
     (out / "words.json").write_text(json.dumps(surfaces, ensure_ascii=False, separators=(",", ":")),
                                     encoding="utf-8")
