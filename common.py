@@ -13,10 +13,11 @@ CACHE = ROOT / "cache"
 # gemini-embedding-2 대칭(symmetric) 유사도용 접두어 — 공식 문서 'Semantic similarity'
 G2_PREFIX = "task: sentence similarity | query: "
 
-VARIANTS = ("word", "def", "defonly")
+VARIANTS = ("word", "def", "defonly", "defall")
 # word    : 표제어만            → 단위 = 표면형(중복 제거, 37,720)
 # def     : 표제어(원어): 뜻풀이 → 단위 = 행(의미, 40,000)
-# defonly : 뜻풀이만(표제어 없음) → 단위 = 행. 글자 모양 누수 0, 순수 의미
+# defonly : 첫 번째 뜻풀이만(표제어 없음) → 단위 = 행. 글자 모양 누수 0, 순수 의미
+# defall  : 모든 뜻풀이를 이어 붙임(표제어 없음) → 단위 = 행. 다의어의 여러 뜻을 함께 반영
 
 
 def load_rows(path=XLSX):
@@ -48,6 +49,23 @@ def first_def(meaning):
     return line.strip()
 
 
+def _clean(line):
+    line = _MARK.sub("", line.strip())
+    line = _HOMNUM.sub("", line)
+    line = _INNER.sub("", line)
+    return line.strip()
+
+
+def all_defs(meaning):
+    """모든 뜻풀이(「1」「2」… [Ⅰ][Ⅱ]…)를 표시 기호 없이 한 줄로 잇는다. 같은 문장은 한 번만."""
+    seen = []
+    for line in meaning.split("\n"):
+        d = _clean(line)
+        if d and d not in seen:
+            seen.append(d)
+    return " ".join(d if d.endswith((".", "?", "!")) else d + "." for d in seen)
+
+
 def build_units(rows, variant):
     """임베딩 단위 목록과 단위→표면형 매핑을 만든다.
 
@@ -61,13 +79,13 @@ def build_units(rows, variant):
             units.append(dict(text=w, surface_idx=s_idx[w], row_id=None))
     else:
         for r in rows:
-            d = first_def(r["meaning"])
+            d = all_defs(r["meaning"]) if variant == "defall" else first_def(r["meaning"])
             if variant == "def":
                 head = r["word"]
                 if r["origin"] and r["origin"] != head:
                     head = f"{head}({r['origin']})"
                 text = f"{head}: {d}"
-            elif variant == "defonly":
+            elif variant in ("defonly", "defall"):
                 text = d
             else:
                 raise ValueError(variant)

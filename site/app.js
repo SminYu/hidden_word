@@ -11,10 +11,14 @@
   let busy = false;
 
   // ------------------------------------------------------------ 저장
+  // 퍼즐 세트가 바뀌면(config.json 의 version) 이전 기록은 다른 정답의 것이므로 무시한다.
   const key = (n) => `hw:puzzle:${n}`;
   const loadState = (n) => {
-    try { const s = JSON.parse(localStorage.getItem(key(n))); if (s && s.n === n) return s; } catch (_) {}
-    return { n, guesses: [], solved: false, gaveUp: false, hints: 0 };
+    try {
+      const s = JSON.parse(localStorage.getItem(key(n)));
+      if (s && s.n === n && s.v === CFG.version) return s;
+    } catch (_) {}
+    return { n, v: CFG.version, guesses: [], solved: false, gaveUp: false, hints: 0 };
   };
   const save = () => localStorage.setItem(key(S.n), JSON.stringify(S));
   const finished = () => S.solved || S.gaveUp;
@@ -373,7 +377,10 @@
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
       if (!k.startsWith("hw:puzzle:")) continue;
-      try { const s = JSON.parse(localStorage.getItem(k)); if (s.guesses.length) games.push(s); } catch (_) {}
+      try {
+        const s = JSON.parse(localStorage.getItem(k));
+        if (s.v === CFG.version && s.guesses.length) games.push(s);
+      } catch (_) {}
     }
     const won = games.filter((g) => g.solved);
     const solvedN = new Set(won.map((g) => g.n));

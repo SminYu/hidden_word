@@ -37,12 +37,11 @@ python -m http.server 8000 --directory site
 | 어휘 | 국립국어원 국어 기초 어휘 4만 개 (`vocab.xlsx`) → 입력 가능 표제어 37,720개 |
 | 정답 후보 | 1~3등급 · 일반어 · 명사 · 2음절 이상 · 파생형 아님 (5,837개) → 10위 유사도 하위 10% 제외 |
 | 임베딩 | `gemini-embedding-2`, 3072차원, 접두어 `task: sentence similarity \| query: ` |
-| 구성 | 단어 임베딩(W)과 뜻풀이 임베딩(O)을 각각 평균 빼기·정규화 후 `0.4·W + 0.6·O` |
+| 구성 | 단어 임베딩(W)과 뜻풀이 임베딩(D, 그 뜻의 모든 풀이 「1」「2」…를 이어 붙임)을 각각 평균 빼기·정규화 후 `0.5·W + 0.5·D` |
 | 동형어 | 뜻(행)마다 벡터를 두고, 입력 단어 점수는 그 단어의 뜻들 중 최댓값 |
 
 조합 선택 근거(동의어·상호참조·전문 분야 순도·글자 겹침 비율 평가)는 `postprocess.py`로 재현할 수 있습니다.
-`blendo0.4/center`는 단어만 쓸 때보다 의미 정확도가 높고(참조 쌍 순위 중앙값 27위 → 6위),
-철자만 같은 이웃(‘민족’ → 민족성·민족사…)이 줄어듭니다(글자 겹침 0.55 → 0.45).
+__METRICS__
 
 ## 퍼즐 다시 만들기
 
@@ -52,7 +51,7 @@ python -m http.server 8000 --directory site
 pip install -r requirements.txt
 $env:GEMINI_API_KEY="발급받은키"            # macOS/Linux: export GEMINI_API_KEY=...
 python make_embeddings.py --test           # 키·모델 확인 (단어 6개)
-python make_embeddings.py                  # word + defonly 임베딩, Batch API (약 20~30분, $0.2 미만)
+python make_embeddings.py                  # word + defall 임베딩, Batch API (약 40~60분, $0.3 미만)
 python build_puzzles.py --count 365 --start 2026-12-10
 ```
 
@@ -60,7 +59,7 @@ python build_puzzles.py --count 365 --start 2026-12-10
   Batch 작업은 Tier 1의 모델당 동시 처리 토큰 한도(50만)에 맞춰 조각으로 나눠 순서대로 제출합니다.
   `--mode sync`로 Batch 없이 바로 호출할 수도 있습니다 (요금 2배, 더 빠름).
 - `build_puzzles.py`는 같은 `--seed`면 순서가 같으므로, `--count`만 늘리면 기존 문제는 그대로 두고 뒤에 이어 붙입니다.
-- 평가용 임베딩까지 만들려면 `python make_embeddings.py --variants word def defonly` 후 `python postprocess.py`.
+- 평가용 임베딩까지 만들려면 `python make_embeddings.py --variants word def defonly defall` 후 `python postprocess.py`.
 
 ## 파일 구성
 

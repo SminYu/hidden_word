@@ -7,8 +7,8 @@
 
 사용
   python make_embeddings.py --test          # 키·모델 확인 (단어 6개, 비용 ≈ 0)
-  python make_embeddings.py                 # 게임에 필요한 임베딩 생성 (word + defonly)
-  python make_embeddings.py --variants word def defonly          # 평가용 전체
+  python make_embeddings.py                 # 게임에 필요한 임베딩 생성 (word + defall)
+  python make_embeddings.py --variants word def defonly defall   # 평가용 전체
   python make_embeddings.py --model gemini-embedding-001 --variants word
   python make_embeddings.py --mode sync     # Batch 대신 즉시 호출 (기본 요금, 빠름)
 
@@ -22,7 +22,7 @@
   - Batch 모드: 요금 50%. Tier 1의 '모델당 동시 처리 토큰 50만' 한도에 맞게
     작업을 조각으로 나눠 순서대로 제출 → 완료 대기 → 수집한다.
   - 중간에 끊겨도 같은 명령을 다시 실행하면 끝난 조각은 건너뛰고 이어서 진행한다.
-  - 비용(word + defonly, Batch): 약 160만 토큰 ≈ $0.2 미만. 소요: 보통 20~30분.
+  - 비용(word + defall, Batch): 약 400만 토큰 ≈ $0.3 미만. 소요: 보통 40~60분.
 """
 import argparse
 import json
@@ -32,7 +32,7 @@ from pathlib import Path
 
 import numpy as np
 
-from common import CACHE, build_units, load_rows, model_text, save_json
+from common import CACHE, VARIANTS, build_units, load_rows, model_text, save_json
 
 DONE_STATES = {"JOB_STATE_SUCCEEDED", "JOB_STATE_FAILED", "JOB_STATE_CANCELLED", "JOB_STATE_EXPIRED"}
 
@@ -194,8 +194,8 @@ def self_test(client, types, model):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--model", default="gemini-embedding-2")
-    ap.add_argument("--variants", nargs="+", default=["word", "defonly"],
-                    choices=["word", "def", "defonly"],
+    ap.add_argument("--variants", nargs="+", default=["word", "defall"],
+                    choices=list(VARIANTS),
                     help="word=단어만, def=단어+원어+뜻풀이, defonly=뜻풀이만 (게임: word+defonly)")
     ap.add_argument("--mode", choices=["batch", "sync"], default="batch")
     ap.add_argument("--dim", type=int, default=None, help="출력 차원 (기본 3072)")

@@ -6,8 +6,8 @@
       --configs word/raw word/center/abtt5 blend0.5/center/abtt5/hub0.5
 
 조합 문법:  <입력>/<처리>/<처리>...
-  입력  : word | def | defonly | blend<α> | blendo<α>
-          (blend: α·word + (1-α)·def, blendo: α·word + (1-α)·defonly, 행 단위)
+  입력  : word | def | defonly | defall | blend<α> | blendo<α> | blenda<α>
+          (blend: α·word + (1-α)·def, blendo: …+defonly, blenda: …+defall, 행 단위)
   처리  : raw(아무것도 안 함) | center(평균 빼기) | abtt<D>(상위 주성분 D개 제거)
           | whiten<k>(화이트닝, k차원) | hub<λ>(허브 보정: 순위 점수 = cos − λ·r_k)
 
@@ -248,9 +248,10 @@ def main():
         src, steps = parse_config(cfg)
         t = time.time()
         if src.startswith("blend"):
-            # blend<α>: word+def,  blendo<α>: word+defonly
-            dsrc = "defonly" if src.startswith("blendo") else "def"
-            alpha = float(src[6:] if dsrc == "defonly" else src[5:])
+            # blend<α>: word+def,  blendo<α>: word+defonly,  blenda<α>: word+defall
+            kind = src[5] if src[5].isalpha() else ""
+            dsrc = {"": "def", "o": "defonly", "a": "defall"}[kind]
+            alpha = float(src[5 + len(kind):])
             fw, fd = get_fit("word"), get_fit(dsrc)
             if fw is None or fd is None:
                 print(f"건너뜀 {cfg}: word/def 임베딩 없음", file=sys.stderr)

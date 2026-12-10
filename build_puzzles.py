@@ -1,11 +1,11 @@
-"""날짜별 퍼즐 생성기 (blendo0.4/center).
+"""날짜별 퍼즐 생성기 (blenda0.5/center).
 
   python build_puzzles.py --count 365 --start 2026-12-10
 
 벡터 구성 (postprocess.py 평가에서 고른 조합):
   W = center(word 임베딩)       — 표면형 단위
-  O = center(defonly 임베딩)    — 의미(행) 단위
-  U[행] = normalize(α·W[표면형(행)] + (1-α)·O[행]),  α = 0.4
+  D = center(defall 임베딩)     — 의미(행) 단위, 그 행의 모든 뜻풀이를 이어 붙인 텍스트
+  U[행] = normalize(α·W[표면형(행)] + (1-α)·D[행]),  α = 0.5
   입력 단어 점수 = 그 표면형이 가진 의미들 중 최댓값
 
 출력 (site/data/ — GitHub Pages로 그대로 배포):
@@ -62,10 +62,10 @@ def center(X):
     return l2n(X - X.mean(0))
 
 
-def build_space(rows, surfaces, alpha):
+def build_space(rows, surfaces, alpha, defs="defall"):
     s_idx = {w: i for i, w in enumerate(surfaces)}
     W = center(np.load(CACHE / MODEL / "word.npy"))
-    O = center(np.load(CACHE / MODEL / "defonly.npy"))
+    O = center(np.load(CACHE / MODEL / f"{defs}.npy"))
     us = np.array([s_idx[r["word"]] for r in rows])
     U = l2n(alpha * W[us] + (1 - alpha) * O)
     order = np.argsort(us, kind="stable")
@@ -84,8 +84,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=365)
     ap.add_argument("--start", default=dt.date.today().isoformat(), help="1번 퍼즐 날짜 (KST)")
-    ap.add_argument("--alpha", type=float, default=0.4)
-    ap.add_argument("--seed", type=int, default=20261210)
+    ap.add_argument("--alpha", type=float, default=0.5, help="단어 임베딩 가중치 (나머지는 뜻풀이)")
+    ap.add_argument("--defs", default="defall", choices=["defall", "defonly"],
+                    help="뜻풀이 임베딩: defall=모든 뜻, defonly=첫 번째 뜻만")
+    ap.add_argument("--seed", type=int, default=174800361, help="정답 순서 셔플 시드 (= config.json version)")
     ap.add_argument("--min-s10-pct", type=float, default=10,
                     help="10위 유사도가 하위 이 퍼센트인 정답(이웃이 빈약한 단어)은 제외")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
@@ -95,7 +97,7 @@ def main():
     surfaces, _ = build_units(rows, "word")
     s_idx = {w: i for i, w in enumerate(surfaces)}
     fam = families(surfaces)
-    U, order, starts = build_space(rows, surfaces, a.alpha)
+    U, order, starts = build_space(rows, surfaces, a.alpha, a.defs)
 
     # 정답 후보: 표면형당 하나 (등급이 가장 낮은 = 가장 기본적인 의미)
     best = {}
@@ -134,7 +136,7 @@ def main():
                                     encoding="utf-8")
     (out / "config.json").write_text(json.dumps(dict(
         start=a.start, count=a.count, n_words=len(surfaces), model=MODEL,
-        config=f"blendo{a.alpha}/center", version=a.seed), ensure_ascii=False, indent=1), encoding="utf-8")
+        config=f"word{a.alpha:g}+{a.defs}/center", version=a.seed), ensure_ascii=False, indent=1), encoding="utf-8")
 
     for n0 in range(0, len(chosen), 256):
         ids = chosen[n0:n0 + 256]
