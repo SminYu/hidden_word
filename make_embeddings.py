@@ -22,6 +22,8 @@
   - Batch 모드: 요금 50%. Tier 1의 '모델당 동시 처리 토큰 50만' 한도에 맞게
     작업을 조각으로 나눠 순서대로 제출 → 완료 대기 → 수집한다.
   - 중간에 끊겨도 같은 명령을 다시 실행하면 끝난 조각은 건너뛰고 이어서 진행한다.
+  - 이미 만든 임베딩이 있으면 입력 텍스트가 같은 것은 재사용하고 새 텍스트만 호출한다
+    (예: merge_krdict.py 로 단어를 추가한 뒤 다시 실행하면 추가분만 임베딩).
   - 비용(word + defall, Batch): 약 400만 토큰 ≈ $0.3 미만. 소요: 보통 40~60분.
 """
 import argparse
@@ -218,21 +220,38 @@ def main():
     out_dir = Path(a.cache) / a.model
     for variant in a.variants:
         out = out_dir / f"{variant}.npy"
-        if out.exists() and a.limit is None:
-            log(f"[{variant}] 이미 있음: {out} (다시 만들려면 파일 삭제)")
-            continue
         _, units = build_units(rows, variant)
         if a.limit:
             units = units[: a.limit]
             out = out_dir / f"{variant}.limit{a.limit}.npy"
-        texts = [model_text(a.model, u["text"]) for u in units]
-        work = out_dir / f"{variant}.{a.mode}{'.limit' + str(a.limit) if a.limit else ''}.work"
+        # 이미 만든 임베딩은 입력 텍스트가 같으면 재사용하고, 새로 생긴 텍스트만 호출한다
+        known = {}
+        if out.exists():
+            old_units = json.loads(out.with_suffix(".units.json").read_text(encoding="utf-8"))
+            old_X = np.load(out, mmap_mode="r")
+            known = {u["text"]: i for i, u in enumerate(old_units)}
+        todo = list(dict.fromkeys(u["text"] for u in units if u["text"] not in known))
+        if not todo:
+            log(f"[{variant}] 최신 상태: {out} ({len(units):,}개 모두 있음)")
+            continue
+        texts = [model_text(a.model, t) for t in todo]
+        tag = f"{a.mode}{'.limit' + str(a.limit) if a.limit else ''}"
+        if known:
+            tag += f".add{len(todo)}"
+        work = out_dir / f"{variant}.{tag}.work"
         work.mkdir(parents=True, exist_ok=True)
-        log(f"[{variant}] {len(texts):,}개, 추정 {sum(map(est_tokens, texts)):,} 토큰, 예: {texts[0]!r}")
+        log(f"[{variant}] 새로 {len(texts):,}개 (재사용 {len(units) - len(todo):,}개), "
+            f"추정 {sum(map(est_tokens, texts)):,} 토큰, 예: {texts[0]!r}")
         t0 = time.time()
-        X = (run_batch if a.mode == "batch" else run_sync)(client, types, a, texts, work)
-        assert len(X) == len(texts)
-        np.save(out, X)
+        Y = (run_batch if a.mode == "batch" else run_sync)(client, types, a, texts, work)
+        assert len(Y) == len(texts)
+        new_idx = {t: i for i, t in enumerate(todo)}
+        X = np.empty((len(units), Y.shape[1]), dtype=np.float32)
+        for i, u in enumerate(units):
+            t = u["text"]
+            X[i] = old_X[known[t]] if t in known else Y[new_idx[t]]
+        np.save(out.with_suffix(".tmp.npy"), X)
+        out.with_suffix(".tmp.npy").replace(out)
         save_json(units, out.with_suffix(".units.json"))
         log(f"[{variant}] 저장 {out} {X.shape} ({(time.time() - t0) / 60:.1f}분)")
         log(f"  작업 폴더 {work} 는 지워도 됩니다.")

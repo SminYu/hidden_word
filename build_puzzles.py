@@ -20,6 +20,7 @@
                   XOR 난독화. 정답 = 10000, 파생형 = -32768. 순위는 브라우저가 계산한다.
 """
 import argparse
+import collections
 import math
 import datetime as dt
 import json
@@ -57,6 +58,24 @@ def encode(n, meta, score):
         mj += b" "
     raw = MAGIC + len(mj).to_bytes(4, "little") + mj + score.astype("<i2").tobytes()
     return (np.frombuffer(raw, dtype=np.uint8) ^ keystream(n, len(raw))).tobytes()
+
+
+def decode(n, raw):
+    b = (np.frombuffer(raw, dtype=np.uint8) ^ keystream(n, len(raw))).tobytes()
+    assert b[:4] == MAGIC, f"퍼즐 {n} 형식 오류"
+    L = int.from_bytes(b[4:8], "little")
+    return json.loads(b[8:8 + L])
+
+
+def read_answers(out, rows):
+    """기존 퍼즐 파일에서 정답 행 id 를 되찾는다 (표기·품사·뜻풀이가 같은 행)."""
+    cfg = json.loads((out / "config.json").read_text(encoding="utf-8"))
+    key = {(r["word"], r["pos"], r["meaning"]): r["id"] for r in rows if r["src"] == "basic"}
+    rids = []
+    for n in range(1, cfg["count"] + 1):
+        m = decode(n, (out / "p" / f"{n:04d}.bin").read_bytes())
+        rids.append(key[(m["word"], m["pos"], m["meaning"])])
+    return rids, cfg
 
 
 def l2n(X):
@@ -99,6 +118,9 @@ def main():
     ap.add_argument("--min-s10-pct", type=float, default=10,
                     help="10위 유사도가 명사 후보 하위 이 퍼센트보다 낮은 정답(이웃이 빈약한 단어)은 제외")
     ap.add_argument("--out", default=str(ROOT / "site" / "data"))
+    ap.add_argument("--keep-answers", action="store_true",
+                    help="이미 만든 퍼즐(site/data)의 정답·시작일·version 을 그대로 두고 점수만 다시 계산 "
+                         "(단어를 추가했을 때). --count 가 더 크면 뒤에 새 정답을 이어 붙인다")
     a = ap.parse_args()
 
     rows = load_rows()
@@ -152,7 +174,14 @@ def main():
 
     # 품사별로 섞인 후보를 차례로 꺼내되, 이미 나온 정답과 같은 단어·같은 어근 묶음이면 건너뛴다
     used, chosen, ptr = set(), [], dict.fromkeys(mix, 0)
-    for pos in slots:
+    if a.keep_answers:
+        kept, old_cfg = read_answers(Path(a.out), rows)
+        a.start, a.seed = old_cfg["start"], old_cfg["version"]
+        for rid in kept:
+            chosen.append(rid)
+            used |= {rows[rid]["word"]} | fam.get(rows[rid]["word"], set())
+        print(f"기존 정답 {len(kept)}개 유지 (시작 {a.start}, version {a.seed})", file=sys.stderr)
+    for pos in slots[len(chosen):]:
         while True:
             if ptr[pos] >= len(pools[pos]):
                 sys.exit(f"{pos} 후보 부족 (--count 줄이기)")
@@ -163,7 +192,8 @@ def main():
                 break
         chosen.append(rid)
         used |= {w} | fam.get(w, set())
-    print("품사 분포:", {pos: slots.count(pos) for pos in mix}, file=sys.stderr)
+    chosen = chosen[: a.count]
+    print("품사 분포:", dict(collections.Counter(rows[r]["pos"] for r in chosen)), file=sys.stderr)
 
     out = Path(a.out)
     pdir = out / "p"

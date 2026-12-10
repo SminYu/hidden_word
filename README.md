@@ -34,7 +34,8 @@ python -m http.server 8000 --directory site
 
 | 항목 | 내용 |
 | --- | --- |
-| 어휘 | 국립국어원 국어 기초 어휘 4만 개 (`vocab.xlsx`) → 입력 가능 표제어 37,720개 |
+| 어휘 | 국립국어원 국어 기초 어휘 4만 개 (`vocab.xlsx`, 37,720개 표기) + 한국어기초사전 추가분 (`vocab_krdict.tsv`, 13,660개 표기) → 입력 가능 표제어 51,380개 |
+| 한국어기초사전 병합 | 구분 '단어'·순한글 표제어만 (부표제어·구·문법 표현·어간/접사 표기·조사 제외). 기초 어휘에 이미 있는 표기는 기초 어휘를 따름. 추가분은 추측어로만 쓰이고 정답 후보에서는 빠짐 |
 | 정답 품사 | 명사 70% · 동사 15% · 형용사 10% · 부사 5% (20일 묶음마다 14·3·2·1개를 섞어 배치) |
 | 정답 후보 | 1~3등급 · 일반어 · 2글자 이상 · 뜻풀이가 ‘준말’ 같은 참조뿐인 말 제외 → 10위 유사도가 명사 하위 10% 기준선 미만이면 제외 |
 | 품사별 조건 | 명사: 파생형(~하다·~스럽다 등) 제외 / 동사·형용사: ~하다 허용, 피동·사동(~되다·~시키다) 제외 / 부사: 의성어·의태어 제외 / 명사 외: 다른 품사로도 쓰이는 말(요리·멀다) 제외 |
@@ -56,13 +57,16 @@ python -m http.server 8000 --directory site
 pip install -r requirements.txt
 $env:GEMINI_API_KEY="발급받은키"            # macOS/Linux: export GEMINI_API_KEY=...
 python make_embeddings.py --test           # 키·모델 확인 (단어 6개)
-python make_embeddings.py                  # word + defall 임베딩, Batch API (약 40~60분, $0.3 미만)
+python merge_krdict.py 1_*.xls 2_*.xls 3_*.xls   # (선택) 한국어기초사전 추가분 → vocab_krdict.tsv (pip install xlrd)
+python make_embeddings.py                  # word + defall 임베딩, Batch API (약 40~60분, $0.4 미만)
 python build_puzzles.py --count 365 --start 2026-12-10
 ```
 
 - `make_embeddings.py`는 끊겨도 다시 실행하면 끝난 조각부터 이어서 합니다.
   Batch 작업은 Tier 1의 모델당 동시 처리 토큰 한도(50만)에 맞춰 조각으로 나눠 순서대로 제출합니다.
   `--mode sync`로 Batch 없이 바로 호출할 수도 있습니다 (요금 2배, 더 빠름).
+- 단어만 추가했을 때는 `make_embeddings.py`가 새 단어만 임베딩하고,
+  `python build_puzzles.py --keep-answers`로 기존 정답·날짜는 그대로 두고 점수만 다시 계산합니다.
 - `build_puzzles.py`는 같은 `--seed`면 순서가 같으므로, `--count`만 늘리면 기존 문제는 그대로 두고 뒤에 이어 붙입니다.
 - 평가용 임베딩까지 만들려면 `python make_embeddings.py --variants word def defonly defall` 후 `python postprocess.py`.
 
@@ -73,7 +77,8 @@ python build_puzzles.py --count 365 --start 2026-12-10
 | `site/` | 배포되는 게임 (HTML/CSS/JS, 빌드 없음) |
 | `site/data/words.json` | 입력 가능한 표제어 목록 |
 | `site/data/config.json` | 시작 날짜·퍼즐 수 |
-| `site/data/p/NNNN.bin` | 퍼즐 하나 (정답 정보 + 단어별 점수 int16, 약 75KB) |
+| `site/data/p/NNNN.bin` | 퍼즐 하나 (정답 정보 + 단어별 점수 int16, 약 100KB) |
+| `merge_krdict.py` | 한국어기초사전 엑셀에서 추가 단어 추출 → `vocab_krdict.tsv` |
 | `make_embeddings.py` | Gemini 임베딩 생성 |
 | `build_puzzles.py` | 퍼즐 데이터 생성 |
 | `postprocess.py` | 후처리 조합 평가 |

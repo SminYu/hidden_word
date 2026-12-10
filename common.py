@@ -20,7 +20,15 @@ VARIANTS = ("word", "def", "defonly", "defall")
 # defall  : 모든 뜻풀이를 이어 붙임(표제어 없음) → 단위 = 행. 다의어의 여러 뜻을 함께 반영
 
 
-def load_rows(path=XLSX):
+KRDICT = ROOT / "vocab_krdict.tsv"   # merge_krdict.py 결과 (한국어기초사전에서 추가한 단어)
+KRDICT_GRADE = 9                     # 기초 어휘 등급(1~5) 밖 → 정답 후보가 되지 않는다
+
+
+def load_rows(path=XLSX, with_krdict=True):
+    """vocab.xlsx(국어 기초 어휘 4만 개) 행 + vocab_krdict.tsv(한국어기초사전 추가분) 행.
+
+    추가분은 vocab.xlsx 뒤에 붙으므로 기존 단어의 순서(words.json 인덱스)는 바뀌지 않는다.
+    """
     wb = openpyxl.load_workbook(path, read_only=True)
     ws = wb.worksheets[-1]  # '전체(1~5등급)' 시트
     rows = []
@@ -31,8 +39,17 @@ def load_rows(path=XLSX):
         rows.append(dict(
             id=len(rows), grade=int(str(grade).strip()[0]), word=str(word).strip(),
             hom=hom, pos=(pos or "").replace(" ", ""), wtype=wtype or "",
-            origin=origin or "", meaning=meaning or "", field=field or "",
+            origin=origin or "", meaning=meaning or "", field=field or "", src="basic",
         ))
+    if with_krdict and KRDICT.exists():
+        import csv
+        with open(KRDICT, encoding="utf-8", newline="") as fh:
+            for r in csv.DictReader(fh, delimiter="\t"):
+                rows.append(dict(
+                    id=len(rows), grade=KRDICT_GRADE, word=r["word"], hom=r["hom"], pos=r["pos"],
+                    wtype=r["wtype"], origin=r["origin"], meaning=r["meaning"], field="",
+                    src="krdict", level=r["level"],
+                ))
     return rows
 
 
