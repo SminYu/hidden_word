@@ -109,6 +109,10 @@ body.inf .logo::after { content: "∞"; margin-left: 6px; color: var(--accent); 
 .faq summary { cursor: pointer; padding: 12px 16px; font-weight: 700; }
 .faq-body { padding: 0 16px 8px; font-size: 15px; }
 .faq-body p { margin: 0 0 10px; }
+.faq-body ul { padding-left: 20px; margin: 0 0 10px; }
+.faq-body li { margin-bottom: 6px; }
+.faq-body .formula { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; text-align: center; font-weight: 700; }
+.faq-body .example { color: var(--muted); font-size: 14px; }
 .foot { text-align: center; color: var(--muted); font-size: 13px; margin-top: 24px; }
 
 /* 대화상자 */
