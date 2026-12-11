@@ -2,7 +2,7 @@
 
   pip install kiwipiepy scipy pyarrow huggingface_hub xlrd
   python make_cooc.py krdict 1_*.xls 2_*.xls 3_*.xls     # 한국어기초사전 용례 (약 63만 문장, 1분)
-  python make_cooc.py fineweb --row-groups 200           # FineWeb-2 한국어 무작위 표본 (row group 1개 ≈ 문서 1,000개)
+  python make_cooc.py fineweb --row-groups 1400          # FineWeb-2 한국어 무작위 표본 (row group 1개 ≈ 문서 1,000개)
 
 말뭉치
   krdict   한국어기초사전 용례(<구>·<문장>·<대화>), 문장 하나를 단위로 함께 나온 내용어 쌍
@@ -213,7 +213,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("source", choices=["krdict", "fineweb"])
     ap.add_argument("xls", nargs="*", help="krdict: 한국어기초사전 엑셀 파일")
-    ap.add_argument("--row-groups", type=int, default=200, help="fineweb: 받을 row group 수 (≈ 문서 1,000개씩)")
+    ap.add_argument("--row-groups", type=int, default=1400, help="fineweb: 받을 row group 수 (≈ 문서 1,000개씩)")
     ap.add_argument("--seed", type=int, default=20261210)
     a = ap.parse_args()
     krdict(a.xls) if a.source == "krdict" else fineweb(a.row_groups, a.seed)

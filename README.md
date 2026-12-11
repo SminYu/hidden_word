@@ -46,7 +46,7 @@ python -m http.server 8000 --directory site
 | 임베딩 | `gemini-embedding-2`, 3072차원, 접두어 `task: sentence similarity \| query: ` |
 | 구성 | 단어 임베딩(W)과 뜻풀이 임베딩(D, 그 뜻의 모든 풀이 「1」「2」…를 이어 붙임)을 각각 평균 빼기·정규화 후 `0.5·W + 0.5·D` |
 | 정답 쪽 예문 | 정답 벡터만 `0.4·W + 0.4·D + 0.2·E`. E = 한국어기초사전 용례 임베딩(정답 단어는 ○로 가림, `vocab_examples.tsv`, 정답 후보 15,490개). 추측어 쪽은 그대로 `0.5·W + 0.5·D` |
-| 공기(共起) | 함께 쓰이는 말을 끌어올림: 점수 = 의미 + 0.5·공기′·(1 − 의미). 공기′ = 정규화한 NPMI(0.43 이상 = 1), 정답은 어근 묶음(간파+간파하다)으로 셈. 말뭉치 = 한국어기초사전 용례 63만 문장 + FineWeb-2 한국어 무작위 표본(`make_cooc.py`). 공기가 0인 단어는 의미 점수 그대로 |
+| 공기(共起) | 함께 쓰이는 말을 끌어올림: 점수 = 의미 + 0.5·공기′·(1 − 의미). 공기′ = 정규화한 NPMI(0.48 이상 = 1), 정답은 어근 묶음(간파+간파하다)으로 셈. 말뭉치 = 한국어기초사전 용례 63만 문장 + FineWeb-2 한국어 무작위 표본 약 2%(row group 1,400개, 4,309만 문장; `make_cooc.py`). 공기가 0인 단어는 의미 점수 그대로 |
 | 동형어 | 뜻(행)마다 벡터를 두고, 입력 단어 점수는 그 단어의 뜻들 중 최댓값 |
 
 조합 선택 근거(동의어·상호참조·전문 분야 순도·글자 겹침 비율 평가)는 `postprocess.py`로 재현할 수 있습니다.
@@ -73,7 +73,7 @@ python make_embeddings.py                  # word + defall 임베딩, Batch API 
 python make_examples.py 1_*.xls 2_*.xls 3_*.xls  # 정답 후보 용례 → vocab_examples.tsv (저장소에 있음)
 python make_embeddings.py --variants example     # 용례 임베딩 (약 2.7M 토큰, 약 25분)
 python make_cooc.py krdict 1_*.xls 2_*.xls 3_*.xls   # 공기 통계: 기초사전 용례 (pip install kiwipiepy scipy)
-python make_cooc.py fineweb --row-groups 200     # 공기 통계: FineWeb-2 한국어 표본 (row group 1개 ≈ 문서 1,000개)
+python make_cooc.py fineweb --row-groups 1400    # 공기 통계: FineWeb-2 한국어 표본 (row group 1개 ≈ 문서 1,000개)
 python build_puzzles.py --count 365 --start 2026-12-10
 ```
 

@@ -139,11 +139,11 @@ def answer_space(rows, surfaces, wW, wD, wE):
     return vec
 
 
-def cooc_space(surfaces, fam, norm=0.43, k=3.0, sources=("krdict", "fineweb")):
+def cooc_space(surfaces, fam, norm=0.48, k=3.0, sources=("krdict", "fineweb")):
     """공기 점수 함수: 단어 → 모든 표면형에 대한 공기′ ∈ [0, 1] (make_cooc.py 결과를 합쳐서).
 
     공기 = max(NPMI, 0) · c/(c+k)     NPMI = log(p(a,b)/(p(a)p(b))) / −log p(a,b),  c = 함께 나온 문장 수
-    공기′ = min(공기 / norm, 1)        norm 0.43 = 단어별 공기 상위 30개 값의 95% 지점
+    공기′ = min(공기 / norm, 1)        norm 0.48 = 단어별 공기 상위 30개 값의 95% 지점 (FineWeb 2% 표본 기준)
     정답 쪽은 어근 묶음(간파 + 간파하다)의 문장을 합쳐 센다.
     """
     import scipy.sparse as sp
@@ -190,7 +190,7 @@ def main():
                     help="정답 쪽 벡터 가중치 단어,뜻풀이,예문 (추측어 쪽은 --alpha 그대로). 예문 0이면 끔")
     ap.add_argument("--cooc-weight", type=float, default=0.5,
                     help="공기 비중 λ: 점수 = 의미 + λ·공기′·(1 − 의미). 공기가 0인 단어는 의미 점수 그대로. 0이면 끔")
-    ap.add_argument("--cooc-norm", type=float, default=0.43, help="공기 정규화 기준 (이 값 이상 = 1)")
+    ap.add_argument("--cooc-norm", type=float, default=0.48, help="공기 정규화 기준 (이 값 이상 = 1)")
     ap.add_argument("--seed", type=int, default=68140520, help="정답 순서 셔플 시드 (= config.json version)")
     ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
                     help="품사 비율(%). 이 비율의 최소 묶음(기본 20일) 안에서 순서를 섞는다")

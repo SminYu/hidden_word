@@ -3,7 +3,7 @@
  "count": 365,
  "n_words": 51380,
  "model": "gemini-embedding-2",
- "config": "word0.5+defall/center answer=0.4,0.4,0.2 cooc=0.5/0.43",
+ "config": "word0.5+defall/center answer=0.4,0.4,0.2 cooc=0.5/0.48",
  "mix": "명사:70,동사:15,형용사:10,부사:5",
  "version": 68140520,
  "inf": {
