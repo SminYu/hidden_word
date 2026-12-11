@@ -85,6 +85,21 @@ python build_puzzles.py --count 365 --start 2026-12-10
 - `build_puzzles.py`는 같은 `--seed`면 순서가 같으므로, `--count`만 늘리면 기존 문제는 그대로 두고 뒤에 이어 붙입니다.
 - 평가용 임베딩까지 만들려면 `python make_embeddings.py --variants word def defonly defall` 후 `python postprocess.py`.
 
+## 분석·평가 스크립트 (`analysis/`)
+
+임베딩(`cache/<모델>/`)과 공기 통계(`cache/cooc/`)가 있어야 합니다. 게임 점수는 `build_puzzles.py`와 같은 함수로 계산합니다.
+
+```powershell
+python analysis/similar.py 참기름 --top 50        # 최종 유사도 상위 N (의미 · 공기′ · 의미만 순위 함께)
+python analysis/cooc_top.py 간파 --top 20         # 공기(함께 쓰이는 말) 상위 N, 함께 나온 문장 수
+python analysis/cooc_norm.py                      # 공기 정규화 기준(--cooc-norm) 구하기
+python analysis/eval_cooc.py                      # 공기 결합식 평가 (analysis/cooc_gold.txt 공기쌍 · 유의어 · 점수 분포)
+python analysis/eval_examples.py --krdict 1_*.xls 2_*.xls 3_*.xls   # 정답 쪽 예문 가중치 평가
+python analysis/compounds.py                      # 합성어 제외 목록 → excluded_compounds.txt
+python analysis/check_puzzles.py --show 1 2 3     # 만든 퍼즐의 정답·상위 단어 확인 (--compare 예전사본 으로 정답 유지 확인)
+python analysis/corpus_size.py krdict 1_*.xls 2_*.xls 3_*.xls       # 말뭉치 크기 (fineweb: 원문을 지우기 전)
+```
+
 ## 파일 구성
 
 | 경로 | 역할 |
@@ -100,6 +115,7 @@ python build_puzzles.py --count 365 --start 2026-12-10
 | `make_embeddings.py` | Gemini 임베딩 생성 |
 | `build_puzzles.py` | 퍼즐 데이터 생성 |
 | `postprocess.py` | 후처리 조합 평가 |
+| `analysis/` | 유사도·공기 조회, 결합식·예문 가중치 평가, 합성어 목록, 퍼즐 확인 |
 | `common.py` | 어휘 로딩·입력 텍스트·평가셋·파생어 묶음 |
 
 ## 한계
