@@ -1,6 +1,6 @@
 # 히든 워드
 
-오늘의 비밀 단어를 **뜻이 얼마나 가까운지**만 보고 맞히는 한국어 단어 추측 게임입니다.
+오늘의 비밀 단어를 **문맥적·의미적 유사도**만 보고 맞히는 한국어 단어 추측 게임입니다.
 Semantle·꼬맨틀과 같은 방식이지만, Word2Vec/FastText 대신 **Gemini Embedding 2**로 유사도를 계산합니다.
 
 [이 곳](https://sminyu.github.io/hidden_word/)에서 실행할 수 있습니다.
@@ -122,3 +122,39 @@ python analysis/corpus_size.py krdict 1_*.xls 2_*.xls 3_*.xls       # 말뭉치 
 
 서버 없이 정적 파일로 동작하므로 정답은 퍼즐 파일 안에 있습니다. 파일을 그대로 열어서는 보이지 않게 XOR 난독화했지만,
 `app.js`를 분석하면 풀 수 있습니다. 앞으로 나올 문제 파일도 미리 올라가 있습니다.
+
+## 라이선스·출처
+
+**코드**(`*.py`, `analysis/*.py`, `site/` 의 HTML·CSS·JS)는 [MIT 라이선스](LICENSE)입니다.
+아래 **데이터**는 MIT가 아니라 각 원 자료의 이용 조건을 따릅니다.
+
+| 파일 | 원 자료 | 라이선스 |
+| --- | --- | --- |
+| `vocab.xlsx` | 국립국어원, 「2023년 국어 기초 어휘 선정 및 어휘 등급화 연구」(연구책임자 김한샘) 첨부 「국어 기초 어휘 선정 및 어휘 등급화 목록 전체」 ([자료 페이지](https://www.korean.go.kr/front/reportData/reportDataView.do?mn_id=207&report_seq=1160)) | [공공누리 제1유형](https://www.kogl.or.kr/info/licenseType1.do) (출처 표시) |
+| `vocab_krdict.tsv` (뜻풀이), `vocab_examples.tsv` (용례) | 국립국어원 「[한국어기초사전](https://krdict.korean.go.kr)」 전체 내려받기 | [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/) |
+| `site/data/` (퍼즐 파일, 표제어 목록) | 위 두 자료의 표제어·뜻풀이 + 아래 임베딩·공기 통계로 계산한 점수 | [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/) (한국어기초사전 내용이 들어 있어 동일조건 적용) |
+| `analysis/cooc_gold.txt` | 직접 고른 평가용 단어 쌍 | MIT (코드와 같음) |
+
+`site/data/`와 `vocab_krdict.tsv`·`vocab_examples.tsv`를 다시 배포하거나 고쳐 쓸 때는
+출처(국립국어원 한국어기초사전, 국어 기초 어휘 목록)를 밝히고 같은 CC BY-SA 2.0 KR 조건으로 배포해야 합니다.
+
+**저장소에 넣지 않았지만 점수 계산에 쓴 자료·서비스**
+
+| 자료 | 쓰임 | 라이선스·약관 |
+| --- | --- | --- |
+| Hugging Face 「[FineWeb-2](https://huggingface.co/datasets/HuggingFaceFW/fineweb-2)」 한국어(kor_Hang) 약 2% 표본 | 문맥적 유사도(공기 통계). 원문은 배포하지 않고 통계만 사용 | [ODC-By 1.0](https://opendatacommons.org/licenses/by/1-0/), [Common Crawl 이용약관](https://commoncrawl.org/terms-of-use) 적용 |
+| 국립국어원 「한국어기초사전」 용례 | 문맥적 유사도(공기 통계) | CC BY-SA 2.0 KR |
+| Google [Gemini API](https://ai.google.dev/) `gemini-embedding-2` | 의미적 유사도(임베딩). API 키는 저장소에 없음 | [Gemini API 추가 서비스 약관](https://ai.google.dev/gemini-api/terms) |
+
+**사용한 라이브러리** (설치해서 쓰며 저장소에 포함하지 않음)
+
+| 라이브러리 | 쓰임 | 라이선스 |
+| --- | --- | --- |
+| [google-genai](https://github.com/googleapis/python-genai) | Gemini API 호출 | Apache-2.0 |
+| [Kiwi (kiwipiepy)](https://github.com/bab2min/kiwipiepy) | 형태소 분석(공기 통계) | Apache-2.0 |
+| [NumPy](https://numpy.org/) · [SciPy](https://scipy.org/) | 벡터·희소 행렬 계산 | BSD-3-Clause (NumPy 일부 구성요소는 0BSD·MIT·Zlib·CC0) |
+| [pyarrow](https://arrow.apache.org/) · [huggingface_hub](https://github.com/huggingface/huggingface_hub) | FineWeb-2 내려받기 | Apache-2.0 |
+| [openpyxl](https://openpyxl.readthedocs.io/) · [xlrd](https://github.com/python-excel/xlrd) | 엑셀 읽기 | MIT · BSD |
+
+게임 방식은 David Turner의 [Semantle](https://semantle.com)과 그 한국어판 [꼬맨틀](https://semantle-ko.newsjel.ly)에서 영감을 받았습니다.
+두 프로젝트의 코드(GPL-3.0)는 쓰지 않았고, 이 저장소의 코드는 새로 작성했습니다.
