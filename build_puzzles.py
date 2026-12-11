@@ -7,6 +7,8 @@
   D = center(defall 임베딩)     — 의미(행) 단위, 그 행의 모든 뜻풀이를 이어 붙인 텍스트
   U[행] = normalize(α·W[표면형(행)] + (1-α)·D[행]),  α = 0.5
   입력 단어 점수 = 그 표면형이 가진 의미들 중 최댓값
+  공기: 점수 = 의미 + 0.5·공기′·(1 − 의미)  (공기′ = 정규화한 NPMI, make_cooc.py: 기초사전 용례 + FineWeb-2 표본)
+       함께 쓰이는 말(라면 ↔ 끓이다·스프)만 올라가고, 공기가 0인 단어는 의미 점수 그대로
   정답 쪽만: A[행] = normalize(0.4·W + 0.4·D + 0.2·E),  E = center(example 임베딩)
              E 는 그 단어의 한국어기초사전 용례(정답 단어를 ○로 가림, vocab_examples.tsv)
              용례가 없는 정답은 0.4·W + 0.4·D.  점수 = 추측어 표면형의 뜻들 중 max(A·U)
@@ -137,6 +139,46 @@ def answer_space(rows, surfaces, wW, wD, wE):
     return vec
 
 
+def cooc_space(surfaces, fam, norm=0.43, k=3.0, sources=("krdict", "fineweb")):
+    """공기 점수 함수: 단어 → 모든 표면형에 대한 공기′ ∈ [0, 1] (make_cooc.py 결과를 합쳐서).
+
+    공기 = max(NPMI, 0) · c/(c+k)     NPMI = log(p(a,b)/(p(a)p(b))) / −log p(a,b),  c = 함께 나온 문장 수
+    공기′ = min(공기 / norm, 1)        norm 0.43 = 단어별 공기 상위 30개 값의 95% 지점
+    정답 쪽은 어근 묶음(간파 + 간파하다)의 문장을 합쳐 센다.
+    """
+    import scipy.sparse as sp
+    cdir = CACHE / "cooc"
+    C = df = None
+    N = 0
+    for name in sources:
+        if not (cdir / f"{name}.npz").exists():
+            print(f"공기 통계 없음: {cdir / name}.npz (make_cooc.py {name}) — 건너뜀", file=sys.stderr)
+            continue
+        M = sp.load_npz(cdir / f"{name}.npz").tocsr()
+        d = np.load(cdir / f"{name}_df.npy").astype(np.float64)
+        n = json.loads((cdir / f"{name}.json").read_text(encoding="utf-8"))["sentences"]
+        assert M.shape[0] == len(surfaces), f"{name}: 단어 수가 다름 → make_cooc.py 다시 실행"
+        C, df, N = (M, d, n) if C is None else (C + M, df + d, N + n)
+        print(f"공기 통계 {name}: 문장 {n:,}", file=sys.stderr)
+    assert C is not None, "공기 통계가 없음 (--cooc-weight 0 으로 끄기)"
+    C = C.tocsr()
+    s_idx = {w: i for i, w in enumerate(surfaces)}
+
+    def assoc(word):
+        ids = [s_idx[x] for x in [word, *sorted(fam.get(word, ()))]]
+        row = sum(C.getrow(i) for i in ids).tocsr()
+        da = sum(df[i] for i in ids)
+        j, c = row.indices, row.data.astype(np.float64)
+        out = np.zeros(len(surfaces), np.float32)
+        if da == 0 or len(j) == 0:
+            return out
+        pab = c / N
+        npmi = np.log(pab / ((da / N) * (df[j] / N))) / -np.log(pab)
+        out[j] = np.minimum(np.maximum(npmi, 0) * c / (c + k) / norm, 1)
+        return out
+    return assoc
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--count", type=int, default=365)
@@ -146,6 +188,9 @@ def main():
                     help="뜻풀이 임베딩: defall=모든 뜻, defonly=첫 번째 뜻만")
     ap.add_argument("--answer-weights", default="0.4,0.4,0.2",
                     help="정답 쪽 벡터 가중치 단어,뜻풀이,예문 (추측어 쪽은 --alpha 그대로). 예문 0이면 끔")
+    ap.add_argument("--cooc-weight", type=float, default=0.5,
+                    help="공기 비중 λ: 점수 = 의미 + λ·공기′·(1 − 의미). 공기가 0인 단어는 의미 점수 그대로. 0이면 끔")
+    ap.add_argument("--cooc-norm", type=float, default=0.43, help="공기 정규화 기준 (이 값 이상 = 1)")
     ap.add_argument("--seed", type=int, default=68140520, help="정답 순서 셔플 시드 (= config.json version)")
     ap.add_argument("--mix", default="명사:70,동사:15,형용사:10,부사:5",
                     help="품사 비율(%). 이 비율의 최소 묶음(기본 20일) 안에서 순서를 섞는다")
@@ -304,9 +349,12 @@ def main():
                                     encoding="utf-8")
     (out / "config.json").write_text(json.dumps(dict(
         start=a.start, count=a.count, n_words=len(surfaces), model=MODEL,
-        config=f"word{a.alpha:g}+{a.defs}/center" + (f" answer={a.answer_weights}" if wE else ""),
+        config=f"word{a.alpha:g}+{a.defs}/center" + (f" answer={a.answer_weights}" if wE else "")
+               + (f" cooc={a.cooc_weight:g}/{a.cooc_norm:g}" if a.cooc_weight > 0 else ""),
         mix=a.mix, version=a.seed,
         inf=dict(count=len(inf_chosen), version=inf_seed)), ensure_ascii=False, indent=1), encoding="utf-8")
+
+    cooc = cooc_space(surfaces, fam, a.cooc_norm) if a.cooc_weight > 0 else None
 
     def write_set(sub, ids_all, key_offset):
         pdir = out / sub
@@ -319,6 +367,8 @@ def main():
             for j, rid in enumerate(ids):
                 n = n0 + j + 1
                 r = rows[rid]
+                if a.cooc_weight > 0:      # 함께 쓰이는 말은 의미 점수와 100 사이의 남은 거리 일부를 채운다
+                    C[j] += a.cooc_weight * cooc(r["word"]) * (1 - C[j])
                 t = s_idx[r["word"]]
                 fam_idx = [s_idx[f] for f in fam.get(r["word"], ())]
                 score = np.round(C[j] * 10000).astype(np.int16)

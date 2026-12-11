@@ -46,6 +46,7 @@ python -m http.server 8000 --directory site
 | 임베딩 | `gemini-embedding-2`, 3072차원, 접두어 `task: sentence similarity \| query: ` |
 | 구성 | 단어 임베딩(W)과 뜻풀이 임베딩(D, 그 뜻의 모든 풀이 「1」「2」…를 이어 붙임)을 각각 평균 빼기·정규화 후 `0.5·W + 0.5·D` |
 | 정답 쪽 예문 | 정답 벡터만 `0.4·W + 0.4·D + 0.2·E`. E = 한국어기초사전 용례 임베딩(정답 단어는 ○로 가림, `vocab_examples.tsv`, 정답 후보 15,490개). 추측어 쪽은 그대로 `0.5·W + 0.5·D` |
+| 공기(共起) | 함께 쓰이는 말을 끌어올림: 점수 = 의미 + 0.5·공기′·(1 − 의미). 공기′ = 정규화한 NPMI(0.43 이상 = 1), 정답은 어근 묶음(간파+간파하다)으로 셈. 말뭉치 = 한국어기초사전 용례 63만 문장 + FineWeb-2 한국어 무작위 표본(`make_cooc.py`). 공기가 0인 단어는 의미 점수 그대로 |
 | 동형어 | 뜻(행)마다 벡터를 두고, 입력 단어 점수는 그 단어의 뜻들 중 최댓값 |
 
 조합 선택 근거(동의어·상호참조·전문 분야 순도·글자 겹침 비율 평가)는 `postprocess.py`로 재현할 수 있습니다.
@@ -55,6 +56,9 @@ python -m http.server 8000 --directory site
 (‘희곡’: 소설 261위 → 112위, 문학 83위 → 48위, 작품 286위 → 49위).
 정답 쪽에 가린 예문을 0.2 섞으면 같은 의미 범주 이웃이 늘고(0.399 → 0.408) 글자 겹침이 줄며(0.632 → 0.619),
 동의어 적중은 거의 같습니다(0.901 → 0.895). 예문을 가리지 않으면 글자 겹침이 오히려 늘고, 0.3을 넘기면 상위 유사도가 떨어집니다.
+공기를 섞으면 함께 쓰이는 단어 쌍(라면-끓이다, 과녁-화살 등 103쌍)의 순위 중앙값이 170위 → 20위로 오르고,
+유의어 10위 안 비율은 89% → 88%로 거의 그대로이며, 표시 유사도 범위(1위 평균 80 안팎)도 유지됩니다.
+'라면' → 스프 71위→8위, 끓이다 885위→18위 / '그나마' → 다행 709위→8위 / '희곡' → 소설 142위→11위.
 
 ## 퍼즐 다시 만들기
 
@@ -68,6 +72,8 @@ python merge_krdict.py 1_*.xls 2_*.xls 3_*.xls   # (선택) 한국어기초사�
 python make_embeddings.py                  # word + defall 임베딩, Batch API (약 40~60분, $0.4 미만)
 python make_examples.py 1_*.xls 2_*.xls 3_*.xls  # 정답 후보 용례 → vocab_examples.tsv (저장소에 있음)
 python make_embeddings.py --variants example     # 용례 임베딩 (약 2.7M 토큰, 약 25분)
+python make_cooc.py krdict 1_*.xls 2_*.xls 3_*.xls   # 공기 통계: 기초사전 용례 (pip install kiwipiepy scipy)
+python make_cooc.py fineweb --row-groups 200     # 공기 통계: FineWeb-2 한국어 표본 (row group 1개 ≈ 문서 1,000개)
 python build_puzzles.py --count 365 --start 2026-12-10
 ```
 
@@ -90,6 +96,7 @@ python build_puzzles.py --count 365 --start 2026-12-10
 | `site/data/inf/NNNN.bin` | 무한 모드 문제 1,000개 (매일 문제·어근 묶음과 겹치지 않는 정답, 합계 약 100MB) |
 | `merge_krdict.py` | 한국어기초사전 엑셀에서 추가 단어 추출 → `vocab_krdict.tsv` |
 | `make_examples.py` | 한국어기초사전 엑셀에서 정답 후보 용례 추출(정답 단어 가림) → `vocab_examples.tsv` |
+| `make_cooc.py` | 공기 통계(기초사전 용례 · FineWeb-2 한국어 표본) → `cache/cooc/` |
 | `make_embeddings.py` | Gemini 임베딩 생성 |
 | `build_puzzles.py` | 퍼즐 데이터 생성 |
 | `postprocess.py` | 후처리 조합 평가 |

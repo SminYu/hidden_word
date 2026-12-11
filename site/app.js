@@ -570,6 +570,11 @@
     $("#skip").hidden = !isInf();
     $("#inf-btn").hidden = isInf() || !infUnlocked();
     S = loadState(P.n);
+    // 저장된 추측의 점수·순위는 지금 퍼즐 파일로 다시 계산 (점수 계산 방식이 바뀌어도 표가 일관되게)
+    for (const g of S.guesses) {
+      const i = W_IDX.get(g.word);
+      if (i !== undefined) Object.assign(g, entry(i));
+    }
     if (!localStorage.getItem("hw:seen")) {
       localStorage.setItem("hw:seen", "1");
       $("#dlg-help").showModal();
